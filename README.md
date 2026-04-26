@@ -1,3 +1,3 @@
 # bahai
 
-A new Flutter project.
+Modernize your home interactions

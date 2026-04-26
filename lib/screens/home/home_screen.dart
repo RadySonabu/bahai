@@ -2,46 +2,102 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/theme/app_theme.dart';
-import '../../providers/floor_provider.dart';
-import '../../providers/room_provider.dart';
-import '../../providers/item_provider.dart';
+import '../../data/models/floor.dart';
+import '../../data/models/item.dart';
+import '../../data/models/lending_entry.dart';
+import '../../data/models/moving_item.dart';
+import '../../data/models/moving_session.dart';
+import '../../data/models/room.dart';
 import '../../providers/altitude_provider.dart';
-import '../../shared/widgets/item_card_widget.dart';
-import '../../shared/widgets/tag_chip.dart';
+import '../../providers/floor_provider.dart';
+import '../../providers/item_provider.dart';
+import '../../providers/lending_provider.dart';
+import '../../providers/moving_provider.dart';
+import '../../providers/room_provider.dart';
+import '../../providers/user_provider.dart';
+import '../../providers/home_screen_provider.dart';
+import '../../providers/home_task_provider.dart';
+import '../../services/home_screen_service.dart';
+import '../../data/models/home_task.dart';
+import '../../shared/widgets/avatar_chip.dart';
+import '../../shared/widgets/moving_mode_banner.dart';
 
-class HomeScreen extends ConsumerWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final floorsAsync = ref.watch(floorsProvider);
-    final roomsAsync = ref.watch(roomsProvider);
-    final itemsAsync = ref.watch(itemsProvider);
-    final recentAsync = ref.watch(recentItemsProvider);
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
 
-    final floors = floorsAsync.valueOrNull ?? [];
-    final rooms = roomsAsync.valueOrNull ?? [];
-    final items = itemsAsync.valueOrNull ?? [];
-    final recent = recentAsync.valueOrNull ?? [];
+class _HomeScreenState extends ConsumerState<HomeScreen>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+  bool _fabOpen = false;
+  late final AnimationController _fabController;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _fabController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+    );
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _fabController.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.invalidate(homeScreenProvider);
+    }
+  }
+
+  void _toggleFab() {
+    setState(() => _fabOpen = !_fabOpen);
+    _fabOpen ? _fabController.forward() : _fabController.reverse();
+  }
+
+  void _closeFab() {
+    if (!_fabOpen) return;
+    setState(() => _fabOpen = false);
+    _fabController.reverse();
+  }
+
+  void _navigateFromFab(String route) {
+    _closeFab();
+    Future.delayed(const Duration(milliseconds: 160), () {
+      if (mounted) context.push(route);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final homeAsync = ref.watch(homeScreenProvider);
+    final fabData = homeAsync.valueOrNull;
 
     return Scaffold(
       backgroundColor: AppTheme.background,
-      appBar: AppBar(
-        title: Row(
-          children: [
-            Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                color: AppTheme.primary,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: const Icon(Icons.home, color: Colors.white, size: 16),
+      floatingActionButton: fabData == null
+          ? null
+          : _SpeedDialFab(
+              isOpen: _fabOpen,
+              onToggle: _toggleFab,
+              onNavigate: _navigateFromFab,
+              actions: fabData.quickActions,
+              hasActiveSession: fabData.activeMovingSession != null,
+              animation: _fabController,
             ),
-            const SizedBox(width: 8),
-            const Text('HomeStock'),
-          ],
-        ),
+      appBar: AppBar(
+        leading: const _ProfileSwitcher(),
+        leadingWidth: 140,
+        title: const _AppBarTitle(),
+        titleSpacing: 0,
         actions: [
           IconButton(
             icon: const Icon(Icons.settings_outlined),
@@ -49,317 +105,380 @@ class HomeScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: RefreshIndicator(
+      body: Stack(
+        children: [
+          RefreshIndicator(
         color: AppTheme.primary,
         onRefresh: () async {
-          ref.invalidate(floorsProvider);
-          ref.invalidate(roomsProvider);
+          ref.invalidate(homeScreenProvider);
           ref.invalidate(itemsProvider);
+          ref.invalidate(roomsProvider);
+          ref.invalidate(floorsProvider);
+          ref.invalidate(usersProvider);
+          ref.invalidate(lendingProvider);
+          ref.invalidate(movingSessionProvider);
         },
-        child: CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // ── You Are Here (hidden when altitude tracking is off) ──
-                    const _YouAreHereCard(),
-                    const _YouAreHereGap(),
+        child: homeAsync.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => Center(child: Text('Error: $e')),
+          data: (data) => NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              if (n is ScrollStartNotification && _fabOpen) _closeFab();
+              return false;
+            },
+            child: CustomScrollView(
+            slivers: [
+              // Moving Mode Banner
+              const SliverToBoxAdapter(child: MovingModeBanner()),
 
-                    // ── Summary Cards ─────────────────────────────
-                    Row(
-                      children: [
-                        _SummaryCard(
-                          label: 'Floors',
-                          value: floors.length,
-                          icon: Icons.domain,
-                          color: const Color(0xFF00B14F),
-                        ),
-                        const SizedBox(width: 10),
-                        _SummaryCard(
-                          label: 'Rooms',
-                          value: rooms.length,
-                          icon: Icons.door_front_door,
-                          color: const Color(0xFF0091EA),
-                        ),
-                        const SizedBox(width: 10),
-                        _SummaryCard(
-                          label: 'Items',
-                          value: items.length,
-                          icon: Icons.inventory_2,
-                          color: const Color(0xFFFF6D00),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 24),
-
-                    // ── Recently Added ────────────────────────────
-                    const _SectionHeader(title: 'Recently Added'),
-                    const SizedBox(height: 10),
-                  ],
-                ),
-              ),
-            ),
-
-            // Horizontal scroll of recent items
-            SliverToBoxAdapter(
-              child: recent.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: _EmptyHint(
-                        icon: Icons.inventory_2_outlined,
-                        message: 'No items yet. Tap + to add your first item.',
-                      ),
-                    )
-                  : SizedBox(
-                      height: 170,
-                      child: ListView.separated(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        scrollDirection: Axis.horizontal,
-                        itemCount: recent.length,
-                        separatorBuilder: (context, index) =>
-                            const SizedBox(width: 10),
-                        itemBuilder: (context, i) =>
-                            ItemCardWidget(item: recent[i], compact: true),
-                      ),
-                    ),
-            ),
-
-            // ── Quick-access Room Chips ───────────────────────────
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const _SectionHeader(title: 'Quick Access'),
-                    const SizedBox(height: 10),
-                    if (rooms.isEmpty)
-                      _EmptyHint(
-                        icon: Icons.door_front_door_outlined,
-                        message:
-                            'No rooms yet. Go to Floors to add rooms.',
-                      )
-                    else
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: rooms
-                            .map(
-                              (r) => GestureDetector(
-                                onTap: () =>
-                                    context.push('/room/${r.id}'),
-                                child: TagChip(label: r.name),
-                              ),
-                            )
-                            .toList(),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-
-            const SliverPadding(padding: EdgeInsets.only(bottom: 32)),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ── Gap that disappears when the You-Are-Here card is hidden ──────────────
-
-class _YouAreHereGap extends ConsumerWidget {
-  const _YouAreHereGap();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final status = ref.watch(altitudeStatusProvider);
-    if (status.kind == AltitudeStatusKind.disabled) return const SizedBox.shrink();
-    return const SizedBox(height: 16);
-  }
-}
-
-// ── You Are Here Card ──────────────────────────────────────────────────────
-
-class _YouAreHereCard extends ConsumerWidget {
-  const _YouAreHereCard();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final status = ref.watch(altitudeStatusProvider);
-
-    // When the feature is turned off, hide the card entirely.
-    if (status.kind == AltitudeStatusKind.disabled) {
-      return const SizedBox.shrink();
-    }
-
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 400),
-      decoration: BoxDecoration(
-        gradient: status.isDetected
-            ? const LinearGradient(
-                colors: [Color(0xFF00B14F), Color(0xFF00963F)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              )
-            : null,
-        color: status.isDetected ? null : AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: status.isDetected
-                ? AppTheme.primary.withValues(alpha: 0.35)
-                : const Color(0x0A000000),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: status.kind == AltitudeStatusKind.notCalibrated
-              ? () => context.push('/settings')
-              : null,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
-              children: [
-                _statusIcon(status),
-                const SizedBox(width: 14),
-                Expanded(child: _statusText(status)),
-                if (status.altitudeMeters != null)
-                  _AltitudePill(
-                    altitude: status.altitudeMeters!,
-                    light: status.isDetected,
+              // Sorted Card Feed
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                sliver: SliverList(
+                  delegate: SliverChildListDelegate(
+                    _buildSortedCards(data, context),
                   ),
-              ],
+                ),
+              ),
+            ],
+            ), // CustomScrollView
+          ), // NotificationListener
+        ),
+      ), // RefreshIndicator
+          // Dismissal overlay — absorbs taps behind the open FAB
+          IgnorePointer(
+            ignoring: !_fabOpen,
+            child: AnimatedOpacity(
+              opacity: _fabOpen ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 200),
+              child: GestureDetector(
+                onTap: _closeFab,
+                behavior: HitTestBehavior.opaque,
+                child: Container(color: Colors.black.withValues(alpha: 0.35)),
+              ),
             ),
           ),
-        ),
-      ),
+        ], // Stack children
+      ), // Stack
     );
   }
 
-  Widget _statusIcon(AltitudeStatus status) {
-    switch (status.kind) {
-      case AltitudeStatusKind.disabled:
-        return _iconBox(Icons.sensors_off, Colors.grey[400]!, Colors.grey[100]!);
-      case AltitudeStatusKind.checking:
-      case AltitudeStatusKind.reading:
-        return SizedBox(
-          width: 36,
-          height: 36,
-          child: CircularProgressIndicator(
-            strokeWidth: 2.5,
-            color: AppTheme.primary.withValues(alpha: 0.5),
-          ),
-        );
-      case AltitudeStatusKind.noBarometer:
-        return _iconBox(Icons.sensors_off, Colors.grey[400]!, Colors.grey[100]!);
-      case AltitudeStatusKind.notCalibrated:
-        return _iconBox(Icons.tune, AppTheme.primary, AppTheme.chipBg);
-      case AltitudeStatusKind.floorDetected:
-        return _iconBox(Icons.location_on, Colors.white, Colors.white.withValues(alpha: 0.2));
-      case AltitudeStatusKind.betweenFloors:
-        return _iconBox(Icons.vertical_align_center, Colors.orange[700]!, Colors.orange[50]!);
+  List<Widget> _buildSortedCards(HomeScreenData data, BuildContext context) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    final cards = <HomeCard>[];
+
+    // Expiry Alerts
+    if (data.expiringItems.isNotEmpty && data.cardVisibility.showExpiry) {
+      final hasUrgent = data.expiringItems.any((i) {
+        final expiry = DateTime(i.expiryDate!.year, i.expiryDate!.month, i.expiryDate!.day);
+        return expiry.difference(today).inDays <= 7;
+      });
+      cards.add(HomeCard(
+        type: HomeCardType.expiryAlerts,
+        urgencyScore: hasUrgent ? 90 : 70,
+      ));
     }
+
+    // Warranty Alerts
+    if (data.warrantyItems.isNotEmpty && data.cardVisibility.showWarranty) {
+      cards.add(HomeCard(type: HomeCardType.warrantyAlerts, urgencyScore: 60));
+    }
+
+    // Overdue Lendings
+    if (data.overdueLeadings.isNotEmpty && data.cardVisibility.showLending) {
+      cards.add(HomeCard(type: HomeCardType.overdueLeadings, urgencyScore: 100));
+    }
+
+    // Stock Alerts
+    if ((data.outOfStockItems.isNotEmpty || data.lowStockItems.isNotEmpty) &&
+        data.cardVisibility.showStock) {
+      cards.add(HomeCard(
+        type: HomeCardType.stockAlerts,
+        urgencyScore: data.outOfStockItems.isNotEmpty ? 85 : 50,
+      ));
+    }
+
+    // Moving Progress
+    if (data.activeMovingSession != null) {
+      cards.add(HomeCard(type: HomeCardType.movingProgress, urgencyScore: 40));
+    }
+
+    // Tasks
+    final tasks = ref.watch(homeTaskProvider).valueOrNull ?? [];
+    final activeTasks = tasks.where((t) => t.isActive).toList();
+    final overdueTasks = tasks.where((t) => t.isOverdue).toList();
+    if (tasks.isNotEmpty) {
+      cards.add(HomeCard(
+        type: HomeCardType.tasks,
+        urgencyScore: overdueTasks.isNotEmpty ? 88 : activeTasks.isNotEmpty ? 35 : 10,
+      ));
+    }
+
+    cards.sort((a, b) => b.urgencyScore.compareTo(a.urgencyScore));
+
+    final widgets = <Widget>[];
+    for (int i = 0; i < cards.length; i++) {
+      widgets.add(_buildCardWidget(cards[i], data, context));
+      if (i < cards.length - 1) {
+        widgets.add(const SizedBox(height: 12));
+      }
+    }
+    return widgets;
   }
 
-  Widget _iconBox(IconData icon, Color iconColor, Color bgColor) => Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          color: bgColor,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Icon(icon, size: 20, color: iconColor),
-      );
-
-  Widget _statusText(AltitudeStatus status) {
-    switch (status.kind) {
-      case AltitudeStatusKind.disabled:
-        return const _StatusLabel(
-          top: 'Floor detection off',
-          bottom: 'Enable in Settings → Location Tracking',
-          light: false,
+  Widget _buildCardWidget(HomeCard card, HomeScreenData data, BuildContext context) {
+    switch (card.type) {
+      case HomeCardType.quickActions:
+        return _QuickActionsCard(
+          actions: data.quickActions,
+          hasActiveSession: data.activeMovingSession != null,
         );
-      case AltitudeStatusKind.checking:
-        return const _StatusLabel(
-          top: 'Detecting barometer…',
-          bottom: 'Checking device sensors',
-          light: false,
+      // Moved to Dashboard — never rendered on home feed
+      case HomeCardType.recentlyAdded:
+      case HomeCardType.healthScore:
+      case HomeCardType.insights:
+        return const SizedBox.shrink();
+      case HomeCardType.expiryAlerts:
+        return _ExpiryAlertsCard(items: data.expiringItems, rooms: data.rooms);
+      case HomeCardType.warrantyAlerts:
+        return _WarrantyAlertsCard(items: data.warrantyItems, rooms: data.rooms);
+      case HomeCardType.overdueLeadings:
+        return _OverdueLendingsCard(entries: data.overdueLeadings);
+      case HomeCardType.stockAlerts:
+        return _StockAlertsCard(
+          outOfStock: data.outOfStockItems,
+          lowStock: data.lowStockItems,
+          rooms: data.rooms,
         );
-      case AltitudeStatusKind.reading:
-        return const _StatusLabel(
-          top: 'Reading altitude…',
-          bottom: 'Warming up barometer',
-          light: false,
+      case HomeCardType.movingProgress:
+        return _MovingProgressCard(
+          session: data.activeMovingSession!,
+          items: data.movingItems,
         );
-      case AltitudeStatusKind.noBarometer:
-        return const _StatusLabel(
-          top: 'No barometer found',
-          bottom: 'Altitude tracking unavailable',
-          light: false,
-        );
-      case AltitudeStatusKind.notCalibrated:
-        return const _StatusLabel(
-          top: 'Floors not calibrated',
-          bottom: 'Tap to set altitude in Settings →',
-          light: false,
-        );
-      case AltitudeStatusKind.floorDetected:
-        return _StatusLabel(
-          top: 'You are on',
-          bottom: status.floor!.name,
-          boldBottom: true,
-          light: true,
-        );
-      case AltitudeStatusKind.betweenFloors:
-        return const _StatusLabel(
-          top: 'Between floors',
-          bottom: 'Not in any calibrated range',
-          light: false,
-        );
+      case HomeCardType.tasks:
+        return const _TasksHomeCard();
     }
   }
 }
 
-class _StatusLabel extends StatelessWidget {
-  final String top;
-  final String bottom;
-  final bool boldBottom;
-  final bool light;
+// ── Card shell decorator ───────────────────────────────────────────────────
 
-  const _StatusLabel({
-    required this.top,
-    required this.bottom,
-    this.boldBottom = false,
-    required this.light,
+Widget _cardShell({required Widget child}) {
+  return Container(
+    decoration: BoxDecoration(
+      color: AppTheme.surface,
+      borderRadius: BorderRadius.circular(16),
+      boxShadow: const [
+        BoxShadow(color: Color(0x0A000000), blurRadius: 8, offset: Offset(0, 2)),
+      ],
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: child,
+    ),
+  );
+}
+
+Widget _cardHeader(String title, Color dotColor) {
+  return Row(
+    children: [
+      Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+      ),
+      const SizedBox(width: 8),
+      Text(
+        title,
+        style: const TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.w800,
+          color: AppTheme.textPrimary,
+        ),
+      ),
+    ],
+  );
+}
+
+// ── Quick Actions Card ─────────────────────────────────────────────────────
+
+class _QuickActionsCard extends StatelessWidget {
+  final List<QuickActionItem> actions;
+  final bool hasActiveSession;
+
+  const _QuickActionsCard({
+    required this.actions,
+    required this.hasActiveSession,
   });
 
   @override
   Widget build(BuildContext context) {
-    final topColor =
-        light ? Colors.white.withValues(alpha: 0.8) : AppTheme.textSecondary;
-    final bottomColor = light ? Colors.white : AppTheme.textPrimary;
+    final enabledActions = actions.where((a) => a.enabled).toList();
+    return _cardShell(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Quick Actions',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: enabledActions.map((action) {
+              return _QuickActionButton(
+                action: action,
+                hasActiveSession: hasActiveSession,
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickActionButton extends StatelessWidget {
+  final QuickActionItem action;
+  final bool hasActiveSession;
+
+  const _QuickActionButton({
+    required this.action,
+    required this.hasActiveSession,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, label, route) = _actionData(action.type, hasActiveSession);
+    return GestureDetector(
+      onTap: () => context.push(route),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: AppTheme.chipBg,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(icon, color: AppTheme.primary, size: 24),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.textPrimary,
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
+  (IconData, String, String) _actionData(QuickActionType type, bool hasActive) {
+    switch (type) {
+      case QuickActionType.addItem:
+        return (Icons.add_box, 'Add Item', '/item/add');
+      case QuickActionType.shoppingList:
+        return (Icons.shopping_cart_outlined, 'Shopping List', '/utilities/shopping');
+      case QuickActionType.lendItem:
+        return (Icons.handshake_outlined, 'Lend Item', '/utilities/lending');
+      case QuickActionType.startPacking:
+        return (
+          Icons.inventory_2_outlined,
+          hasActive ? 'View Packing' : 'Start Packing',
+          '/utilities/moving',
+        );
+    }
+  }
+}
+
+// ── Speed Dial FAB ─────────────────────────────────────────────────────────
+
+class _SpeedDialFab extends StatelessWidget {
+  final bool isOpen;
+  final VoidCallback onToggle;
+  final void Function(String route) onNavigate;
+  final List<QuickActionItem> actions;
+  final bool hasActiveSession;
+  final Animation<double> animation;
+
+  const _SpeedDialFab({
+    required this.isOpen,
+    required this.onToggle,
+    required this.onNavigate,
+    required this.actions,
+    required this.hasActiveSession,
+    required this.animation,
+  });
+
+  (IconData, String, String) _actionData(QuickActionType type) {
+    switch (type) {
+      case QuickActionType.addItem:
+        return (Icons.add_box_outlined, 'Add Item', '/item/add');
+      case QuickActionType.shoppingList:
+        return (Icons.shopping_cart_outlined, 'Shopping List', '/utilities/shopping');
+      case QuickActionType.lendItem:
+        return (Icons.handshake_outlined, 'Lend Item', '/utilities/lending');
+      case QuickActionType.startPacking:
+        return (
+          Icons.inventory_2_outlined,
+          hasActiveSession ? 'View Packing' : 'Start Packing',
+          '/utilities/moving',
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabledActions = actions.where((a) => a.enabled).toList();
+
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Text(top,
-            style: TextStyle(fontSize: 12, color: topColor)),
-        const SizedBox(height: 2),
-        Text(
-          bottom,
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: boldBottom ? FontWeight.w800 : FontWeight.w600,
-            color: bottomColor,
+        // Action rows — staggered above the main FAB
+        ...List.generate(enabledActions.length, (i) {
+          final reversedIndex = enabledActions.length - 1 - i;
+          final item = enabledActions[reversedIndex];
+          final (icon, label, route) = _actionData(item.type);
+
+          // Stagger each action so they animate in sequence
+          final start = (reversedIndex / enabledActions.length) * 0.6;
+          final end = start + 0.4;
+          final interval = CurvedAnimation(
+            parent: animation,
+            curve: Interval(start, end, curve: Curves.easeOutCubic),
+          );
+
+          return _FabActionRow(
+            icon: icon,
+            label: label,
+            animation: interval,
+            onTap: () => onNavigate(route),
+          );
+        }),
+        const SizedBox(height: 8),
+        // Main toggle FAB
+        FloatingActionButton(
+          onPressed: onToggle,
+          backgroundColor: AppTheme.primary,
+          elevation: isOpen ? 6 : 4,
+          child: AnimatedRotation(
+            turns: isOpen ? 0.125 : 0.0, // 45° = 0.125 turns
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeInOut,
+            child: const Icon(Icons.add, color: Colors.white, size: 28),
           ),
         ),
       ],
@@ -367,93 +486,803 @@ class _StatusLabel extends StatelessWidget {
   }
 }
 
-class _AltitudePill extends StatelessWidget {
-  final double altitude;
-  final bool light;
-  const _AltitudePill({required this.altitude, required this.light});
-
-  @override
-  Widget build(BuildContext context) {
-    final bg = light
-        ? Colors.white.withValues(alpha: 0.2)
-        : AppTheme.chipBg;
-    final fg = light ? Colors.white : AppTheme.primary;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(100),
-      ),
-      child: Text(
-        '${altitude.toStringAsFixed(1)} m',
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          color: fg,
-        ),
-      ),
-    );
-  }
-}
-
-// ── Reusable sub-widgets ───────────────────────────────────────────────────
-
-class _SummaryCard extends StatelessWidget {
-  final String label;
-  final int value;
+class _FabActionRow extends StatelessWidget {
   final IconData icon;
-  final Color color;
+  final String label;
+  final Animation<double> animation;
+  final VoidCallback onTap;
 
-  const _SummaryCard({
-    required this.label,
-    required this.value,
+  const _FabActionRow({
     required this.icon,
-    required this.color,
+    required this.label,
+    required this.animation,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
-        decoration: BoxDecoration(
-          color: AppTheme.surface,
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x0A000000),
-              blurRadius: 8,
-              offset: Offset(0, 2),
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) {
+        return Opacity(
+          opacity: animation.value,
+          child: Transform.translate(
+            offset: Offset(0, 20 * (1 - animation.value)),
+            child: child,
+          ),
+        );
+      },
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Label pill
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x22000000),
+                    blurRadius: 8,
+                    offset: Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            // Mini FAB
+            FloatingActionButton.small(
+              heroTag: label,
+              onPressed: onTap,
+              backgroundColor: AppTheme.primary,
+              elevation: 3,
+              child: Icon(icon, color: Colors.white, size: 20),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+// ── Expiry Alerts Card ─────────────────────────────────────────────────────
+
+class _ExpiryAlertsCard extends StatelessWidget {
+  final List<Item> items;
+  final List<Room> rooms;
+
+  const _ExpiryAlertsCard({required this.items, required this.rooms});
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    return _cardShell(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardHeader('Expiring Soon', Colors.red),
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: items.map((item) {
+                final expiry = DateTime(
+                    item.expiryDate!.year, item.expiryDate!.month, item.expiryDate!.day);
+                final days = expiry.difference(today).inDays;
+                final isUrgent = days <= 7;
+                final bgColor = isUrgent ? Colors.red[50]! : Colors.amber[50]!;
+                final borderColor = isUrgent ? Colors.red[300]! : Colors.amber[300]!;
+                final daysLabel = days < 0
+                    ? 'Expired ${-days}d ago'
+                    : days == 0
+                        ? 'Expires today'
+                        : 'In $days days';
+                return GestureDetector(
+                  onTap: () => context.push('/item/${item.id}'),
+                  child: Container(
+                    margin: const EdgeInsets.only(right: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: bgColor,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: borderColor),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          item.name,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          daysLabel,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: isUrgent ? Colors.red[700] : Colors.amber[800],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          GestureDetector(
+            onTap: () => context.push('/search'),
+            child: Text(
+              '${items.length} item${items.length == 1 ? '' : 's'} expiring  •  View all →',
+              style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Warranty Alerts Card ───────────────────────────────────────────────────
+
+class _WarrantyAlertsCard extends StatelessWidget {
+  final List<Item> items;
+  final List<Room> rooms;
+
+  const _WarrantyAlertsCard({required this.items, required this.rooms});
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    return _cardShell(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardHeader('Warranties Expiring', Colors.amber),
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: items.map((item) {
+                final warranty = DateTime(
+                    item.warrantyExpiryDate!.year,
+                    item.warrantyExpiryDate!.month,
+                    item.warrantyExpiryDate!.day);
+                final days = warranty.difference(today).inDays;
+                final isUrgent = days <= 30;
+                final bgColor = isUrgent ? Colors.red[50]! : Colors.amber[50]!;
+                final borderColor = isUrgent ? Colors.red[300]! : Colors.amber[300]!;
+                final daysLabel = days < 0
+                    ? 'Expired'
+                    : days == 0
+                        ? 'Expires today'
+                        : '$days days left';
+                return GestureDetector(
+                  onTap: () => context.push('/item/${item.id}'),
+                  child: Container(
+                    margin: const EdgeInsets.only(right: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: bgColor,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: borderColor),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          item.name,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          daysLabel,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: isUrgent ? Colors.red[700] : Colors.amber[800],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          GestureDetector(
+            onTap: () => context.push('/search'),
+            child: Text(
+              '${items.length} warrant${items.length == 1 ? 'y' : 'ies'} expiring  •  View all →',
+              style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Overdue Lendings Card ──────────────────────────────────────────────────
+
+class _OverdueLendingsCard extends StatelessWidget {
+  final List<LendingEntry> entries;
+
+  const _OverdueLendingsCard({required this.entries});
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final displayEntries = entries.take(3).toList();
+
+    return _cardShell(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardHeader('Overdue Lendings', Colors.red),
+          const SizedBox(height: 12),
+          ...displayEntries.map((entry) {
+            final overdueDays = today.difference(entry.dueDate!).inDays;
+            return GestureDetector(
+              onTap: () => context.push('/utilities/lending/${entry.id}'),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            entry.borrowerName,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            entry.itemName,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.red[50],
+                        borderRadius: BorderRadius.circular(100),
+                        border: Border.all(color: Colors.red[300]!),
+                      ),
+                      child: Text(
+                        '$overdueDays d overdue',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.red[700],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+          if (entries.length > 3) ...[
+            const SizedBox(height: 4),
+            GestureDetector(
+              onTap: () => context.push('/utilities/lending'),
+              child: Text(
+                'See all (${entries.length})',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.primary,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ── Stock Alerts Card ──────────────────────────────────────────────────────
+
+class _StockAlertsCard extends StatelessWidget {
+  final List<Item> outOfStock;
+  final List<Item> lowStock;
+  final List<Room> rooms;
+
+  const _StockAlertsCard({
+    required this.outOfStock,
+    required this.lowStock,
+    required this.rooms,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final dotColor = outOfStock.isNotEmpty ? Colors.red : Colors.amber;
+    final combined = [
+      ...outOfStock.map((i) => (i, true)),
+      ...lowStock.map((i) => (i, false)),
+    ].take(5).toList();
+
+    return _cardShell(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardHeader('Stock Alerts', dotColor),
+          const SizedBox(height: 12),
+          ...combined.map(((Item, bool) pair) {
+            final item = pair.$1;
+            final isOut = pair.$2;
+            final room = rooms.where((r) => r.id == item.roomId).firstOrNull;
+            return GestureDetector(
+              onTap: () => context.push('/item/${item.id}'),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.name,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                          if (room != null)
+                            Text(
+                              room.name,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (isOut)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.red[50],
+                          borderRadius: BorderRadius.circular(100),
+                          border: Border.all(color: Colors.red[300]!),
+                        ),
+                        child: Text(
+                          'Out of stock',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.red[700],
+                          ),
+                        ),
+                      )
+                    else
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.amber[50],
+                          borderRadius: BorderRadius.circular(100),
+                          border: Border.all(color: Colors.amber[300]!),
+                        ),
+                        child: Text(
+                          'x${item.quantity}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.amber[800],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          }),
+          if (outOfStock.length + lowStock.length > 5) ...[
+            const SizedBox(height: 4),
+            GestureDetector(
+              onTap: () => context.push('/search'),
+              child: const Text(
+                'See all →',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.primary,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ── Moving Progress Card ───────────────────────────────────────────────────
+
+class _MovingProgressCard extends ConsumerWidget {
+  final MovingSession session;
+  final List<MovingItem> items;
+
+  const _MovingProgressCard({
+    required this.session,
+    required this.items,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final packed = items.where((i) => i.isPacked).length;
+    final total = items.length;
+
+    return _cardShell(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Moving in Progress 📦',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            session.name,
+            style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          if (total == 0)
+            const Text(
+              'No items added yet',
+              style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+            )
+          else ...[
+            Center(
+              child: Text(
+                '${(packed / total * 100).round()}% packed',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(100),
+              child: LinearProgressIndicator(
+                value: packed / total,
+                backgroundColor: Colors.grey[200],
+                valueColor: const AlwaysStoppedAnimation(AppTheme.primary),
+                minHeight: 10,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppTheme.chipBg,
+                    borderRadius: BorderRadius.circular(100),
+                  ),
+                  child: Text(
+                    '$packed packed',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.primary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.grey[100],
+                    borderRadius: BorderRadius.circular(100),
+                  ),
+                  child: Text(
+                    '${total - packed} remaining',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    minimumSize: const Size(0, 42),
+                    textStyle: const TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  onPressed: () => context.go('/utilities/moving'),
+                  child: const Text('View Packing List'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: Colors.red),
+                onPressed: () => _confirmEndSession(context, ref),
+                child: const Text('End Session'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmEndSession(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('End Moving Session?'),
+        content: const Text(
+            'This will end the current moving session and remove all packed items.'),
+        actions: [
+          TextButton(
+            onPressed: () => dialogContext.pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            onPressed: () => dialogContext.pop(true),
+            child: const Text('End Session'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await ref.read(movingSessionProvider.notifier).endSession();
+    }
+  }
+}
+
+// ── AppBar Title (brand + floor subtitle) ─────────────────────────────────
+
+class _AppBarTitle extends ConsumerWidget {
+  const _AppBarTitle();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final kind = ref.watch(altitudeStatusProvider.select((s) => s.kind));
+    final floor = ref.watch(altitudeStatusProvider.select((s) => s.floor));
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            color: AppTheme.primary,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: const Icon(Icons.home, color: Colors.white, size: 16),
+        ),
+        const SizedBox(width: 10),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'HomeStock',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            ),
+            _FloorSubtitle(kind: kind, floor: floor),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Only this tiny widget re-renders when floor/kind changes.
+class _FloorSubtitle extends StatelessWidget {
+  final AltitudeStatusKind kind;
+  final Floor? floor;
+
+  const _FloorSubtitle({required this.kind, required this.floor});
+
+  @override
+  Widget build(BuildContext context) {
+    switch (kind) {
+      case AltitudeStatusKind.disabled:
+        return const SizedBox.shrink();
+
+      case AltitudeStatusKind.noBarometer:
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.sensors_off, size: 10, color: Colors.grey[400]),
+            const SizedBox(width: 3),
+            Text(
+              'No floor sensor',
+              style: TextStyle(fontSize: 10, color: Colors.grey[400]),
+            ),
+          ],
+        );
+
+      case AltitudeStatusKind.notCalibrated:
+        return GestureDetector(
+          onTap: () => Navigator.of(context, rootNavigator: true)
+              .pushNamed('/settings'),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.tune, size: 10, color: AppTheme.primary),
+              SizedBox(width: 3),
+              Text(
+                'Set up floor detection',
+                style: TextStyle(
+                    fontSize: 10,
+                    color: AppTheme.primary,
+                    fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+        );
+
+      case AltitudeStatusKind.checking:
+      case AltitudeStatusKind.reading:
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 8,
+              height: 8,
+              child: CircularProgressIndicator(
+                strokeWidth: 1.5,
+                color: AppTheme.primary.withValues(alpha: 0.5),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              'Detecting floor…',
+              style: TextStyle(fontSize: 10, color: Colors.grey[500]),
+            ),
+          ],
+        );
+
+      case AltitudeStatusKind.floorDetected:
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.location_on, size: 10, color: AppTheme.primary),
+            const SizedBox(width: 2),
+            Text(
+              floor?.name ?? '',
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.primary,
+              ),
+            ),
+          ],
+        );
+
+      case AltitudeStatusKind.betweenFloors:
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.vertical_align_center, size: 10, color: Colors.orange[700]),
+            const SizedBox(width: 3),
+            Text(
+              'Between floors',
+              style: TextStyle(fontSize: 10, color: Colors.orange[700]),
+            ),
+          ],
+        );
+    }
+  }
+}
+
+// ── Tasks Home Card ────────────────────────────────────────────────────────
+
+class _TasksHomeCard extends ConsumerWidget {
+  const _TasksHomeCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tasks = ref.watch(homeTaskProvider).valueOrNull ?? [];
+    final active = tasks.where((t) => t.isActive).toList();
+    final overdue = tasks.where((t) => t.isOverdue).toList();
+    final preview = active.take(3).toList();
+
+    return GestureDetector(
+      onTap: () => context.push('/utilities/tasks'),
+      child: _cardShell(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(icon, color: color, size: 18),
+            Row(
+              children: [
+                _cardHeader('Home Tasks', AppTheme.primary),
+                const Spacer(),
+                if (overdue.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.red[50],
+                      borderRadius: BorderRadius.circular(100),
+                    ),
+                    child: Text(
+                      '${overdue.length} overdue',
+                      style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.red),
+                    ),
+                  )
+                else if (active.isNotEmpty)
+                  Text(
+                    '${active.length} pending',
+                    style: const TextStyle(
+                        fontSize: 12, color: AppTheme.textSecondary),
+                  ),
+                const SizedBox(width: 4),
+                const Icon(Icons.chevron_right,
+                    size: 16, color: AppTheme.textSecondary),
+              ],
             ),
-            const SizedBox(height: 10),
-            Text(
-              '$value',
-              style: const TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.w800,
-                color: AppTheme.textPrimary,
-                height: 1,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: const TextStyle(
-                  fontSize: 12, color: AppTheme.textSecondary),
-            ),
+            if (preview.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              ...preview.map((t) => _TaskPreviewRow(task: t)),
+            ] else ...[
+              const SizedBox(height: 12),
+              const Text('All tasks done!',
+                  style: TextStyle(
+                      fontSize: 13, color: AppTheme.textSecondary)),
+            ],
           ],
         ),
       ),
@@ -461,50 +1290,187 @@ class _SummaryCard extends StatelessWidget {
   }
 }
 
-class _SectionHeader extends StatelessWidget {
-  final String title;
-  const _SectionHeader({required this.title});
+class _TaskPreviewRow extends StatelessWidget {
+  final HomeTask task;
+  const _TaskPreviewRow({required this.task});
 
   @override
   Widget build(BuildContext context) {
-    return Text(
-      title,
-      style: const TextStyle(
-        fontSize: 17,
-        fontWeight: FontWeight.w800,
-        color: AppTheme.textPrimary,
-        letterSpacing: -0.3,
+    final (statusColor, _) = switch (task.status) {
+      HomeTaskStatus.todo => (AppTheme.textSecondary, ''),
+      HomeTaskStatus.inProgress => (const Color(0xFF0091EA), ''),
+      HomeTaskStatus.done => (AppTheme.primary, ''),
+      HomeTaskStatus.cancelled => (Colors.red, ''),
+    };
+
+    final priorityColor = switch (task.priority) {
+      HomeTaskPriority.low => Colors.grey[300]!,
+      HomeTaskPriority.normal => AppTheme.primary.withValues(alpha: 0.5),
+      HomeTaskPriority.high => Colors.orange,
+    };
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          // Priority dot
+          Container(
+            width: 3,
+            height: 32,
+            decoration: BoxDecoration(
+              color: priorityColor,
+              borderRadius: BorderRadius.circular(100),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              task.title,
+              style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.textPrimary),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          // Status badge
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: statusColor.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(100),
+            ),
+            child: Text(
+              task.status == HomeTaskStatus.todo
+                  ? 'To Do'
+                  : task.status == HomeTaskStatus.inProgress
+                      ? 'In Progress'
+                      : task.status == HomeTaskStatus.done
+                          ? 'Done'
+                          : 'Cancelled',
+              style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: statusColor),
+            ),
+          ),
+          if (task.isOverdue) ...[
+            const SizedBox(width: 6),
+            const Icon(Icons.warning_amber_rounded,
+                size: 14, color: Colors.red),
+          ],
+        ],
       ),
     );
   }
 }
 
-class _EmptyHint extends StatelessWidget {
-  final IconData icon;
-  final String message;
-  const _EmptyHint({required this.icon, required this.message});
+// ── Profile Switcher ──────────────────────────────────────────────────────
+
+class _ProfileSwitcher extends ConsumerWidget {
+  const _ProfileSwitcher();
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.divider),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final activeUser = ref.watch(activeUserProvider);
+    if (activeUser == null) return const SizedBox.shrink();
+
+    return GestureDetector(
+      onTap: () => _showUserSwitcher(context, ref),
+      child: Padding(
+        padding: const EdgeInsets.only(left: 12),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AvatarChip(
+              name: activeUser.name,
+              colorHex: activeUser.avatarColor,
+              small: true,
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                activeUser.name.length > 10
+                    ? '${activeUser.name.substring(0, 9)}…'
+                    : activeUser.name,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.textPrimary,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const Icon(Icons.keyboard_arrow_down,
+                size: 16, color: AppTheme.textSecondary),
+          ],
+        ),
       ),
-      child: Column(
-        children: [
-          Icon(icon, color: AppTheme.textSecondary, size: 32),
-          const SizedBox(height: 8),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-                color: AppTheme.textSecondary, fontSize: 13),
-          ),
-        ],
+    );
+  }
+
+  Future<void> _showUserSwitcher(
+      BuildContext context, WidgetRef ref) async {
+    final users = ref.read(usersProvider).valueOrNull ?? [];
+    final activeUser = ref.read(activeUserProvider);
+
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 16, 20, 8),
+              child: Text(
+                'Switch Profile',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+            ),
+            ...users.map((user) {
+              final isActive = user.id == activeUser?.id;
+              return ListTile(
+                leading: AvatarChip(
+                  name: user.name,
+                  colorHex: user.avatarColor,
+                  selected: isActive,
+                ),
+                title: Text(
+                  user.name,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: isActive
+                        ? AppTheme.primary
+                        : AppTheme.textPrimary,
+                  ),
+                ),
+                subtitle: Text(user.role.name[0].toUpperCase() +
+                    user.role.name.substring(1)),
+                trailing: isActive
+                    ? const Icon(Icons.check_circle,
+                        color: AppTheme.primary)
+                    : null,
+                onTap: () async {
+                  sheetContext.pop();
+                  await ref
+                      .read(usersProvider.notifier)
+                      .setActiveUser(user.id);
+                },
+              );
+            }),
+            const SizedBox(height: 8),
+          ],
+        ),
       ),
     );
   }

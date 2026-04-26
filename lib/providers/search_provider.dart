@@ -20,7 +20,8 @@ class FloorSearchGroup {
 
 final searchQueryProvider = StateProvider<String>((_) => '');
 
-final searchResultsProvider = Provider<List<FloorSearchGroup>>((ref) {
+final searchResultsProvider =
+    Provider.autoDispose<List<FloorSearchGroup>>((ref) {
   final query = ref.watch(searchQueryProvider).trim().toLowerCase();
   if (query.isEmpty) return [];
 

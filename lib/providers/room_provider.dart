@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import '../data/models/room.dart';
+import '../data/models/activity_log.dart';
+import '../services/activity_log_service.dart';
 import 'repository_providers.dart';
 import 'item_provider.dart';
 
@@ -22,6 +24,12 @@ class RoomsNotifier extends AsyncNotifier<List<Room>> {
     );
     await ref.read(roomRepositoryProvider).save(room);
     state = AsyncData(await _fetch());
+    await ActivityLogService().log(
+      action: ActivityAction.added,
+      entityType: EntityType.room,
+      entityId: room.id,
+      entityName: room.name,
+    );
   }
 
   Future<void> saveRoom(Room room) async {
@@ -50,7 +58,10 @@ class RoomsNotifier extends AsyncNotifier<List<Room>> {
 final roomsProvider =
     AsyncNotifierProvider<RoomsNotifier, List<Room>>(RoomsNotifier.new);
 
-// Derived: rooms for a specific floor
+// Derived: rooms for a specific floor.
+// NOT autoDispose: this provider is watched by FloorsScreen while room-add/
+// delete mutations fire on the same screen. autoDispose causes a Riverpod
+// "dependent.isEmpty" assertion when the provider is disposed mid-rebuild.
 final roomsByFloorProvider =
     Provider.family<AsyncValue<List<Room>>, String>((ref, floorId) {
   return ref.watch(roomsProvider).whenData(

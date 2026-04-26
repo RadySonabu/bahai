@@ -21,13 +21,19 @@ class UserAdapter extends TypeAdapter<User> {
       name: fields[1] as String,
       email: fields[2] as String?,
       createdAt: fields[3] as DateTime,
+      avatarColor: fields[4] as String,
+      roleIndex: fields[5] as int,
+      passwordHash: fields[6] as String?,
+      updatedAt: fields[7] as DateTime?,
+      lastSyncedAt: fields[8] as DateTime?,
+      deviceOriginId: fields[9] as String?,
     );
   }
 
   @override
   void write(BinaryWriter writer, User obj) {
     writer
-      ..writeByte(4)
+      ..writeByte(10)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -35,7 +41,19 @@ class UserAdapter extends TypeAdapter<User> {
       ..writeByte(2)
       ..write(obj.email)
       ..writeByte(3)
-      ..write(obj.createdAt);
+      ..write(obj.createdAt)
+      ..writeByte(4)
+      ..write(obj.avatarColor)
+      ..writeByte(5)
+      ..write(obj.roleIndex)
+      ..writeByte(6)
+      ..write(obj.passwordHash)
+      ..writeByte(7)
+      ..write(obj.updatedAt)
+      ..writeByte(8)
+      ..write(obj.lastSyncedAt)
+      ..writeByte(9)
+      ..write(obj.deviceOriginId);
   }
 
   @override

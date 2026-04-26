@@ -9,6 +9,7 @@ import '../../providers/item_provider.dart';
 import '../../providers/selected_floor_provider.dart';
 import '../../providers/altitude_provider.dart';
 import '../../shared/widgets/room_card_widget.dart';
+import '../../shared/widgets/moving_mode_banner.dart';
 
 class FloorsScreen extends ConsumerWidget {
   const FloorsScreen({super.key});
@@ -17,7 +18,12 @@ class FloorsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final floorsAsync = ref.watch(floorsProvider);
     final floors = floorsAsync.valueOrNull ?? [];
-    final detectedFloor = ref.watch(currentFloorProvider);
+    // select on id only — the elevator panel rebuilds only when the detected
+    // floor actually changes, not on every barometer tick.
+    final detectedFloorId = ref.watch(
+      currentFloorProvider.select((f) => f?.id),
+    );
+    final detectedFloor = floors.where((f) => f.id == detectedFloorId).firstOrNull;
 
     // Auto-select first floor if none selected
     final selectedId = ref.watch(selectedFloorIdProvider);
@@ -40,41 +46,56 @@ class FloorsScreen extends ConsumerWidget {
         title: const Text('My Home'),
         actions: [
           IconButton(
+            icon: const Icon(Icons.search_outlined),
+            tooltip: 'Search items',
+            onPressed: () => context.push('/search'),
+          ),
+          IconButton(
             icon: const Icon(Icons.settings_outlined),
             onPressed: () => context.push('/settings'),
           ),
         ],
       ),
-      body: floors.isEmpty
-          ? _buildEmpty(context)
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // ── Elevator Panel ─────────────────────────────
-                _ElevatorPanel(
-                  floors: floors,
-                  selectedId: activeFloor?.id,
-                  detectedFloorId: detectedFloor?.id,
-                  onSelect: (id) =>
-                      ref.read(selectedFloorIdProvider.notifier).state = id,
-                  onAdd: () => _showAddFloorDialog(context, ref),
-                  onEdit: (floor) => _showEditFloorDialog(context, ref, floor),
-                  onDelete: (floor) =>
-                      _confirmDeleteFloor(context, ref, floor, floors.length),
-                ),
-                // ── Room Grid ──────────────────────────────────
-                Expanded(
-                  child: activeFloor == null
-                      ? const SizedBox()
-                      : _RoomGrid(floor: activeFloor),
-                ),
-              ],
-            ),
+      body: Column(
+        children: [
+          const MovingModeBanner(),
+          Expanded(
+            child: floors.isEmpty
+                ? _buildEmpty(context)
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // ── Elevator Panel ───────────────────────────
+                      _ElevatorPanel(
+                        floors: floors,
+                        selectedId: activeFloor?.id,
+                        detectedFloorId: detectedFloor?.id,
+                        onSelect: (id) =>
+                            ref.read(selectedFloorIdProvider.notifier).state =
+                                id,
+                        onAdd: () => _showAddFloorDialog(context, ref),
+                        onEdit: (floor) =>
+                            _showEditFloorDialog(context, ref, floor),
+                        onDelete: (floor) =>
+                            _confirmDeleteFloor(context, ref, floor, floors.length),
+                      ),
+                      // ── Room Grid ────────────────────────────────
+                      Expanded(
+                        child: activeFloor == null
+                            ? const SizedBox()
+                            : _RoomGrid(floor: activeFloor),
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
       floatingActionButton: activeFloor == null
           ? null
           : FloatingActionButton(
               heroTag: 'floors_fab',
-              onPressed: () => _showAddRoomDialog(context, ref, activeFloor.id),
+              onPressed: () =>
+                  _showAddRoomDialog(context, ref, activeFloor.id),
               child: const Icon(Icons.add),
             ),
     );
@@ -118,6 +139,7 @@ class FloorsScreen extends ConsumerWidget {
         onSave: (name) => ref.read(floorsProvider.notifier).add(name),
       ),
     );
+    ctrl.dispose();
   }
 
   Future<void> _showEditFloorDialog(
@@ -132,6 +154,7 @@ class FloorsScreen extends ConsumerWidget {
             ref.read(floorsProvider.notifier).updateName(floor.id, name),
       ),
     );
+    ctrl.dispose();
   }
 
   Future<void> _showAddRoomDialog(
@@ -145,41 +168,46 @@ class FloorsScreen extends ConsumerWidget {
         onSave: (name) => ref.read(roomsProvider.notifier).add(name, floorId),
       ),
     );
+    ctrl.dispose();
   }
 
-  Future<void> _confirmDeleteFloor(
-    BuildContext context, WidgetRef ref, Floor floor, int total) async {
+  void _confirmDeleteFloor(
+    BuildContext context, WidgetRef ref, Floor floor, int total) {
     if (total <= 1) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('You must have at least one floor.')),
       );
       return;
     }
-    final confirmed = await showDialog<bool>(
+    showDialog<void>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: const Text('Delete Floor'),
         content: Text(
           'Delete "${floor.name}" and all its rooms and items?',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => dialogContext.pop(),
             child: const Text('Cancel'),
           ),
           TextButton(
             style: TextButton.styleFrom(foregroundColor: Colors.red),
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () {
+              dialogContext.pop(); // dismiss FIRST
+              _deleteFloor(ref, floor); // then async work
+            },
             child: const Text('Delete'),
           ),
         ],
       ),
     );
-    if (confirmed == true) {
-      await ref.read(roomsProvider.notifier).deleteByFloor(floor.id);
-      await ref.read(floorsProvider.notifier).delete(floor.id);
-      ref.read(selectedFloorIdProvider.notifier).state = null;
-    }
+  }
+
+  Future<void> _deleteFloor(WidgetRef ref, Floor floor) async {
+    await ref.read(roomsProvider.notifier).deleteByFloor(floor.id);
+    await ref.read(floorsProvider.notifier).delete(floor.id);
+    ref.read(selectedFloorIdProvider.notifier).state = null;
   }
 }
 
@@ -325,7 +353,7 @@ class _ElevatorPanel extends StatelessWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (_) => SafeArea(
+      builder: (sheetContext) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -342,7 +370,7 @@ class _ElevatorPanel extends StatelessWidget {
               leading: const Icon(Icons.edit_outlined),
               title: Text('Rename "${floor.name}"'),
               onTap: () {
-                Navigator.pop(context);
+                sheetContext.pop();
                 onEdit(floor);
               },
             ),
@@ -350,7 +378,7 @@ class _ElevatorPanel extends StatelessWidget {
               leading: const Icon(Icons.delete_outline, color: Colors.red),
               title: const Text('Delete Floor', style: TextStyle(color: Colors.red)),
               onTap: () {
-                Navigator.pop(context);
+                sheetContext.pop();
                 onDelete(floor);
               },
             ),
@@ -508,7 +536,7 @@ class _RoomCardWithMenu extends StatelessWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (_) => SafeArea(
+      builder: (sheetContext) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -525,7 +553,7 @@ class _RoomCardWithMenu extends StatelessWidget {
               leading: const Icon(Icons.edit_outlined),
               title: Text('Rename "${room.name}"'),
               onTap: () {
-                Navigator.pop(context);
+                sheetContext.pop();
                 _showEditDialog(context);
               },
             ),
@@ -533,7 +561,7 @@ class _RoomCardWithMenu extends StatelessWidget {
               leading: const Icon(Icons.delete_outline, color: Colors.red),
               title: const Text('Delete Room', style: TextStyle(color: Colors.red)),
               onTap: () {
-                Navigator.pop(context);
+                sheetContext.pop();
                 _confirmDelete(context);
               },
             ),
@@ -557,30 +585,31 @@ class _RoomCardWithMenu extends StatelessWidget {
         },
       ),
     );
+    ctrl.dispose();
   }
 
-  Future<void> _confirmDelete(BuildContext context) async {
-    final confirmed = await showDialog<bool>(
+  void _confirmDelete(BuildContext context) {
+    showDialog<void>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: const Text('Delete Room'),
         content: Text('Delete "${room.name}" and all its items?'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => dialogContext.pop(),
             child: const Text('Cancel'),
           ),
           TextButton(
             style: TextButton.styleFrom(foregroundColor: Colors.red),
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () {
+              dialogContext.pop();
+              ref.read(roomsProvider.notifier).delete(room.id);
+            },
             child: const Text('Delete'),
           ),
         ],
       ),
     );
-    if (confirmed == true) {
-      ref.read(roomsProvider.notifier).delete(room.id);
-    }
   }
 }
 
@@ -609,7 +638,7 @@ class _FloorDialog extends StatelessWidget {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => context.pop(),
           child: const Text('Cancel'),
         ),
         TextButton(
@@ -617,7 +646,7 @@ class _FloorDialog extends StatelessWidget {
             final name = controller.text.trim();
             if (name.isNotEmpty) {
               onSave(name);
-              Navigator.pop(context);
+              context.pop();
             }
           },
           child: const Text('Save', style: TextStyle(color: AppTheme.primary)),
@@ -650,7 +679,7 @@ class _RoomDialog extends StatelessWidget {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => context.pop(),
           child: const Text('Cancel'),
         ),
         TextButton(
@@ -658,7 +687,7 @@ class _RoomDialog extends StatelessWidget {
             final name = controller.text.trim();
             if (name.isNotEmpty) {
               onSave(name);
-              Navigator.pop(context);
+              context.pop();
             }
           },
           child: const Text('Save', style: TextStyle(color: AppTheme.primary)),

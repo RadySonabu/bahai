@@ -23,13 +23,16 @@ class FloorAdapter extends TypeAdapter<Floor> {
       createdAt: fields[3] as DateTime,
       altitudeMin: fields[4] as double?,
       altitudeMax: fields[5] as double?,
+      updatedAt: fields[6] as DateTime?,
+      lastSyncedAt: fields[7] as DateTime?,
+      deviceOriginId: fields[8] as String?,
     );
   }
 
   @override
   void write(BinaryWriter writer, Floor obj) {
     writer
-      ..writeByte(6)
+      ..writeByte(9)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -41,7 +44,13 @@ class FloorAdapter extends TypeAdapter<Floor> {
       ..writeByte(4)
       ..write(obj.altitudeMin)
       ..writeByte(5)
-      ..write(obj.altitudeMax);
+      ..write(obj.altitudeMax)
+      ..writeByte(6)
+      ..write(obj.updatedAt)
+      ..writeByte(7)
+      ..write(obj.lastSyncedAt)
+      ..writeByte(8)
+      ..write(obj.deviceOriginId);
   }
 
   @override

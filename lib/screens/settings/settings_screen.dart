@@ -1,11 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/floor.dart';
 import '../../providers/floor_provider.dart';
 import '../../providers/altitude_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../providers/user_provider.dart';
+import '../../providers/item_fields_provider.dart';
+import '../../providers/notification_settings_provider.dart';
+import '../../providers/moving_provider.dart';
+import '../../providers/activity_log_provider.dart';
+import '../../providers/home_settings_provider.dart';
+import '../../services/home_screen_service.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -20,7 +28,46 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final floorsAsync = ref.watch(floorsProvider);
     final floors = floorsAsync.valueOrNull ?? [];
     final altitudeEnabled = ref.watch(altitudeEnabledProvider);
+    final users = ref.watch(usersProvider).valueOrNull ?? [];
+    final activeSession = ref.watch(movingSessionProvider).valueOrNull;
+    final notifSettings = ref.watch(notificationSettingsProvider);
 
+    return _build(context, ref, floors, altitudeEnabled, users, activeSession, notifSettings);
+  }
+
+  Future<void> _confirmClearLog(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Clear Activity Log?'),
+        content: const Text('This will permanently delete all activity logs.'),
+        actions: [
+          TextButton(
+            onPressed: () => dialogContext.pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            onPressed: () => dialogContext.pop(true),
+            child: const Text('Clear'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await ref.read(activityLogsProvider.notifier).clearAll();
+    }
+  }
+
+  Widget _build(
+    BuildContext context,
+    WidgetRef ref,
+    List floors,
+    bool altitudeEnabled,
+    List users,
+    dynamic activeSession,
+    Map<String, dynamic> notifSettings,
+  ) {
     return Scaffold(
       backgroundColor: AppTheme.background,
       appBar: AppBar(
@@ -30,6 +77,179 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: 12),
         children: [
+          // ── Dashboard ─────────────────────────────────────────
+          _SectionHeader('Overview'),
+          _Card(
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppTheme.chipBg,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.dashboard_outlined,
+                    color: AppTheme.primary, size: 20),
+              ),
+              title: const Text(
+                'Dashboard',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: const Text(
+                'Home health & insights',
+                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push('/dashboard'),
+            ),
+          ),
+
+          // ── Household ────────────────────────────────────────
+          _SectionHeader('Household'),
+          _Card(
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppTheme.chipBg,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.people_outline,
+                    color: AppTheme.primary, size: 20),
+              ),
+              title: const Text(
+                'Manage Members',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(
+                '${users.length} member${users.length == 1 ? '' : 's'}',
+                style: const TextStyle(
+                    fontSize: 12, color: AppTheme.textSecondary),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push('/household'),
+            ),
+          ),
+
+          // ── Home Screen ──────────────────────────────────────
+          _SectionHeader('Home Screen'),
+          _Card(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'QUICK ACTIONS',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 11,
+                        letterSpacing: 0.8,
+                        color: AppTheme.textSecondary),
+                  ),
+                ),
+                Consumer(builder: (context, ref, _) {
+                  final actions = ref.watch(quickActionsProvider);
+                  return ReorderableListView(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    buildDefaultDragHandles: false,
+                    onReorder: (oldIndex, newIndex) =>
+                        ref.read(quickActionsProvider.notifier).reorder(oldIndex, newIndex),
+                    children: actions.asMap().entries.map((e) {
+                      final idx = e.key;
+                      final action = e.value;
+                      return ListTile(
+                        key: ValueKey(action.type),
+                        contentPadding: EdgeInsets.zero,
+                        leading: ReorderableDragStartListener(
+                          index: idx,
+                          child: const Icon(Icons.drag_handle,
+                              color: AppTheme.textSecondary),
+                        ),
+                        title: Text(
+                          _qaLabel(action.type),
+                          style: const TextStyle(
+                              fontSize: 14, fontWeight: FontWeight.w600),
+                        ),
+                        trailing: Switch(
+                          value: action.enabled,
+                          onChanged: (_) => ref
+                              .read(quickActionsProvider.notifier)
+                              .toggle(action.type),
+                          activeThumbColor: AppTheme.primary,
+                        ),
+                      );
+                    }).toList(),
+                  );
+                }),
+                const Divider(),
+                const Padding(
+                  padding: EdgeInsets.only(top: 4, bottom: 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'CARD VISIBILITY',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 11,
+                          letterSpacing: 0.8,
+                          color: AppTheme.textSecondary),
+                    ),
+                  ),
+                ),
+                Consumer(builder: (context, ref, _) {
+                  final cv = ref.watch(cardVisibilityProvider);
+                  return Column(children: [
+                    _VisibilityRow(
+                        'Expiring Soon',
+                        cv.showExpiry,
+                        () => ref
+                            .read(cardVisibilityProvider.notifier)
+                            .toggle('expiry')),
+                    _VisibilityRow(
+                        'Warranties Expiring',
+                        cv.showWarranty,
+                        () => ref
+                            .read(cardVisibilityProvider.notifier)
+                            .toggle('warranty')),
+                    _VisibilityRow(
+                        'Overdue Lendings',
+                        cv.showLending,
+                        () => ref
+                            .read(cardVisibilityProvider.notifier)
+                            .toggle('lending')),
+                    _VisibilityRow(
+                        'Stock Alerts',
+                        cv.showStock,
+                        () => ref
+                            .read(cardVisibilityProvider.notifier)
+                            .toggle('stock')),
+                    _VisibilityRow(
+                        'Home Insights',
+                        cv.showInsights,
+                        () => ref
+                            .read(cardVisibilityProvider.notifier)
+                            .toggle('insights')),
+                    _VisibilityRow(
+                        'Home Health',
+                        cv.showHealth,
+                        () => ref
+                            .read(cardVisibilityProvider.notifier)
+                            .toggle('health')),
+                    _VisibilityRow(
+                        'Recently Added',
+                        cv.showRecent,
+                        () => ref
+                            .read(cardVisibilityProvider.notifier)
+                            .toggle('recent')),
+                  ]);
+                }),
+              ],
+            ),
+          ),
+
           // ── Location Tracking ────────────────────────────────
           _SectionHeader('Location Tracking'),
           _Card(
@@ -213,14 +433,223 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _SectionHeader('Item Fields'),
           _Card(
             child: Column(
+              children: ItemField.values.asMap().entries.map((e) {
+                final field = e.value;
+                final isLast = e.key == ItemField.values.length - 1;
+                final enabled = ref.watch(itemFieldsProvider).contains(field);
+                return Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              field.label,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14,
+                                  color: AppTheme.textPrimary),
+                            ),
+                          ),
+                          Switch(
+                            value: enabled,
+                            onChanged: (_) => ref
+                                .read(itemFieldsProvider.notifier)
+                                .toggle(field),
+                            activeThumbColor: AppTheme.primary,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (!isLast) const Divider(height: 1),
+                  ],
+                );
+              }).toList(),
+            ),
+          ),
+
+          // ── Moving Mode ─────────────────────────────────────
+          _SectionHeader('Moving Mode'),
+          _Card(
+            child: Column(
               children: [
-                _FieldToggleRow(label: 'Quantity'),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    activeSession != null
+                        ? 'Active Session: ${activeSession.name}'
+                        : 'No active session',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                  subtitle: Text(
+                    activeSession != null
+                        ? 'Tap to manage'
+                        : 'Start a moving session to track packing',
+                    style: const TextStyle(
+                        fontSize: 12, color: AppTheme.textSecondary),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/utilities/moving'),
+                ),
+              ],
+            ),
+          ),
+
+          // ── Activity Log ─────────────────────────────────────
+          _SectionHeader('Activity Log'),
+          _Card(
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.red[50],
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child:
+                    Icon(Icons.delete_outline, color: Colors.red[400], size: 20),
+              ),
+              title: const Text('Clear Activity Log',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('Remove all logged activity',
+                  style:
+                      TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+              onTap: () => _confirmClearLog(context, ref),
+            ),
+          ),
+
+          // ── Notifications ────────────────────────────────────
+          _SectionHeader('Notifications'),
+          _Card(
+            child: Column(
+              children: [
+                // Expiry reminder
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Expiry reminder',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                    color: AppTheme.textPrimary)),
+                            Text('Notify before item expires',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.textSecondary)),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: notifSettings['notifyExpiry'] as bool,
+                        onChanged: (v) => ref
+                            .read(notificationSettingsProvider.notifier)
+                            .setNotifyExpiry(v),
+                        activeThumbColor: AppTheme.primary,
+                      ),
+                    ],
+                  ),
+                ),
+                if (notifSettings['notifyExpiry'] as bool) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      children: [
+                        const Text('Remind',
+                            style: TextStyle(
+                                fontSize: 13,
+                                color: AppTheme.textSecondary)),
+                        const SizedBox(width: 10),
+                        DropdownButton<int>(
+                          value: notifSettings['expiryDays'] as int,
+                          items: [1, 3, 7, 14, 30]
+                              .map((d) => DropdownMenuItem(
+                                    value: d,
+                                    child: Text('$d days before'),
+                                  ))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) {
+                              ref
+                                  .read(notificationSettingsProvider.notifier)
+                                  .setExpiryDays(v);
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const Divider(height: 1),
-                _FieldToggleRow(label: 'Estimated Value'),
+                // Warranty reminder
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Warranty reminder',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                    color: AppTheme.textPrimary)),
+                            Text('Notify 30 days before warranty expires',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.textSecondary)),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: notifSettings['notifyWarranty'] as bool,
+                        onChanged: (v) => ref
+                            .read(notificationSettingsProvider.notifier)
+                            .setNotifyWarranty(v),
+                        activeThumbColor: AppTheme.primary,
+                      ),
+                    ],
+                  ),
+                ),
                 const Divider(height: 1),
-                _FieldToggleRow(label: 'Purchase Date'),
-                const Divider(height: 1),
-                _FieldToggleRow(label: 'Serial Number'),
+                // Lending due reminder
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Lending due reminder',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                    color: AppTheme.textPrimary)),
+                            Text('Notify on the due date of lent items',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.textSecondary)),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: notifSettings['notifyLending'] as bool,
+                        onChanged: (v) => ref
+                            .read(notificationSettingsProvider.notifier)
+                            .setNotifyLending(v),
+                        activeThumbColor: AppTheme.primary,
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -250,32 +679,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     style: const TextStyle(
                         color: AppTheme.textSecondary, fontSize: 12),
                   ),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
-                  leading: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.grey[100],
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Icon(Icons.people_outline,
-                        color: AppTheme.textSecondary, size: 20),
-                  ),
-                  title: const Text(
-                    'Multi-user / Household Members',
-                    style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.textSecondary),
-                  ),
-                  subtitle: const Text(
-                    'Manage who can view and edit your home inventory.',
-                    style:
-                        TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                  ),
-                  trailing: _ComingSoonBadge(),
                 ),
               ],
             ),
@@ -523,7 +926,7 @@ class _AltitudeCalibrationPanel extends ConsumerWidget {
 
     await showDialog(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text('${floor.name} — Altitude Range'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -560,7 +963,7 @@ class _AltitudeCalibrationPanel extends ConsumerWidget {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => dialogContext.pop(),
             child: const Text('Cancel'),
           ),
           TextButton(
@@ -572,7 +975,7 @@ class _AltitudeCalibrationPanel extends ConsumerWidget {
                   ..altitudeMin = minVal
                   ..altitudeMax = maxVal;
                 await ref.read(floorsProvider.notifier).saveFloor(floor);
-                if (context.mounted) Navigator.pop(context);
+                if (dialogContext.mounted) dialogContext.pop();
               }
             },
             child: const Text('Save',
@@ -581,6 +984,8 @@ class _AltitudeCalibrationPanel extends ConsumerWidget {
         ],
       ),
     );
+    minCtrl.dispose();
+    maxCtrl.dispose();
   }
 
   Future<void> _clearCalibration(WidgetRef ref) async {
@@ -746,28 +1151,6 @@ class _HierarchyRow extends StatelessWidget {
       );
 }
 
-class _FieldToggleRow extends StatelessWidget {
-  final String label;
-  const _FieldToggleRow({required this.label});
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(label,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14,
-                      color: AppTheme.textSecondary)),
-            ),
-            _ComingSoonBadge(),
-          ],
-        ),
-      );
-}
-
 class _ComingSoonBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
@@ -783,6 +1166,51 @@ class _ComingSoonBadge extends StatelessWidget {
               fontSize: 10,
               fontWeight: FontWeight.w700,
               color: Colors.amber[700]),
+        ),
+      );
+}
+
+// ── Home Screen settings helpers ───────────────────────────────────────────
+
+String _qaLabel(QuickActionType type) {
+  switch (type) {
+    case QuickActionType.addItem:
+      return 'Add Item';
+    case QuickActionType.shoppingList:
+      return 'Shopping List';
+    case QuickActionType.lendItem:
+      return 'Lend Item';
+    case QuickActionType.startPacking:
+      return 'Start Packing';
+  }
+}
+
+class _VisibilityRow extends StatelessWidget {
+  final String label;
+  final bool value;
+  final VoidCallback onTap;
+  const _VisibilityRow(this.label, this.value, this.onTap);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textPrimary),
+              ),
+            ),
+            Switch(
+              value: value,
+              onChanged: (_) => onTap(),
+              activeThumbColor: AppTheme.primary,
+            ),
+          ],
         ),
       );
 }

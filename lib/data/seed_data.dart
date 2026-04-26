@@ -1,140 +1,174 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:uuid/uuid.dart';
-import 'models/floor.dart';
-import 'models/room.dart';
+import 'models/activity_log.dart';
 import 'models/item.dart';
-import 'models/hierarchy_level.dart';
+import 'models/room.dart';
+import 'models/user.dart';
 import '../core/constants/app_constants.dart';
 
 class SeedData {
   static const _uuid = Uuid();
 
-  static Future<void> initIfNeeded() async {
-    final settings = Hive.box(AppConstants.settingsBox);
-    if (settings.get(AppConstants.seedDataKey, defaultValue: false)) return;
-
-    await _seedHierarchyLevels();
-    await _seedFloorsRoomsItems();
-
-    await settings.put(AppConstants.seedDataKey, true);
-  }
-
-  static Future<void> _seedHierarchyLevels() async {
-    final box = Hive.box<HierarchyLevel>(AppConstants.hierarchyBox);
-    if (box.isNotEmpty) return;
-
-    final levels = [
-      HierarchyLevel(
-        id: 'level_floor',
-        name: 'Floor',
-        order: 1,
-        isActive: true,
-        isLocked: true,
-      ),
-      HierarchyLevel(
-        id: 'level_room',
-        name: 'Room',
-        order: 2,
-        isActive: true,
-        isLocked: true,
-      ),
-      HierarchyLevel(
-        id: 'level_zone',
-        name: 'Furniture / Zone',
-        order: 3,
-        isActive: false,
-        isLocked: false,
-      ),
-      HierarchyLevel(
-        id: 'level_shelf',
-        name: 'Shelf / Drawer',
-        order: 4,
-        isActive: false,
-        isLocked: false,
-      ),
-    ];
-    for (final l in levels) {
-      await box.put(l.id, l);
-    }
-  }
-
-  static Future<void> _seedFloorsRoomsItems() async {
-    final floorBox = Hive.box<Floor>(AppConstants.floorsBox);
-    if (floorBox.isNotEmpty) return;
+  /// Called from onboarding completion. Floors are already created by onboarding.
+  /// Seeds: sample member user, items with assignments, activity logs.
+  static Future<void> seedAfterOnboarding({
+    required String adminId,
+    required String adminName,
+    required String adminColor,
+    required List<String> floorIds,
+  }) async {
+    if (floorIds.isEmpty) return;
 
     final now = DateTime.now();
+    final firstFloorId = floorIds[0];
 
-    // Floor
-    final floorId = _uuid.v4();
-    final floor = Floor(
-      id: floorId,
-      name: 'Ground Floor',
-      order: 1,
-      createdAt: now,
-    );
-    await floorBox.put(floor.id, floor);
-
-    // Rooms
+    // ── Seed sample rooms if none exist ─────────────────────
     final roomBox = Hive.box<Room>(AppConstants.roomsBox);
-    final livingRoomId = _uuid.v4();
-    final kitchenId = _uuid.v4();
-    final bedroomId = _uuid.v4();
+    if (roomBox.isEmpty) {
+      final livingRoomId = _uuid.v4();
+      final kitchenId = _uuid.v4();
+      final bedroomId = _uuid.v4();
+      final rooms = [
+        Room(id: livingRoomId, floorId: firstFloorId, name: 'Living Room', createdAt: now),
+        Room(id: kitchenId, floorId: firstFloorId, name: 'Kitchen', createdAt: now),
+        Room(id: bedroomId, floorId: firstFloorId, name: 'Bedroom', createdAt: now),
+      ];
+      for (final r in rooms) {
+        await roomBox.put(r.id, r);
+      }
 
-    final rooms = [
-      Room(id: livingRoomId, floorId: floorId, name: 'Living Room', createdAt: now),
-      Room(id: kitchenId, floorId: floorId, name: 'Kitchen', createdAt: now),
-      Room(id: bedroomId, floorId: floorId, name: 'Bedroom', createdAt: now),
-    ];
-    for (final r in rooms) {
-      await roomBox.put(r.id, r);
-    }
+      // ── Seed sample member user ──────────────────────────
+      final memberId = _uuid.v4();
+      const memberColor = '#1E88E5';
+      final member = User(
+        id: memberId,
+        name: 'Alex',
+        createdAt: now.subtract(const Duration(days: 10)),
+        avatarColor: memberColor,
+        roleIndex: UserRole.member.index,
+      );
+      final usersBox = Hive.box<User>(AppConstants.usersBox);
+      await usersBox.put(member.id, member);
 
-    // Items
-    final itemBox = Hive.box<Item>(AppConstants.itemsBox);
-    final seedItems = [
-      Item(
-        id: _uuid.v4(),
-        roomId: kitchenId,
-        name: 'Rice Cooker',
-        tags: ['appliance', 'counter'],
-        createdAt: now.subtract(const Duration(days: 5)),
-        updatedAt: now.subtract(const Duration(days: 5)),
-      ),
-      Item(
-        id: _uuid.v4(),
-        roomId: kitchenId,
-        name: 'Microwave',
-        tags: ['appliance', 'counter'],
-        createdAt: now.subtract(const Duration(days: 4)),
-        updatedAt: now.subtract(const Duration(days: 4)),
-      ),
-      Item(
-        id: _uuid.v4(),
-        roomId: livingRoomId,
-        name: 'Smart TV',
-        tags: ['electronics', 'entertainment'],
-        createdAt: now.subtract(const Duration(days: 3)),
-        updatedAt: now.subtract(const Duration(days: 3)),
-      ),
-      Item(
-        id: _uuid.v4(),
-        roomId: livingRoomId,
-        name: 'Sofa',
-        tags: ['furniture'],
-        createdAt: now.subtract(const Duration(days: 2)),
-        updatedAt: now.subtract(const Duration(days: 2)),
-      ),
-      Item(
-        id: _uuid.v4(),
-        roomId: bedroomId,
-        name: 'Wardrobe',
-        tags: ['furniture', 'storage'],
-        createdAt: now.subtract(const Duration(days: 1)),
-        updatedAt: now.subtract(const Duration(days: 1)),
-      ),
-    ];
-    for (final i in seedItems) {
-      await itemBox.put(i.id, i);
+      // ── Seed items with assigned user IDs ────────────────
+      final itemBox = Hive.box<Item>(AppConstants.itemsBox);
+      final kitchenRoom = rooms[1];
+      final livingRoom = rooms[0];
+      final bedroom = rooms[2];
+
+      final seedItems = [
+        Item(
+          id: _uuid.v4(),
+          roomId: kitchenRoom.id,
+          name: 'Rice Cooker',
+          tags: ['appliance', 'counter'],
+          createdAt: now.subtract(const Duration(days: 5)),
+          updatedAt: now.subtract(const Duration(days: 5)),
+          assignedUserIds: [adminId],
+        ),
+        Item(
+          id: _uuid.v4(),
+          roomId: kitchenRoom.id,
+          name: 'Microwave',
+          tags: ['appliance', 'counter'],
+          createdAt: now.subtract(const Duration(days: 4)),
+          updatedAt: now.subtract(const Duration(days: 4)),
+          assignedUserIds: [memberId],
+        ),
+        Item(
+          id: _uuid.v4(),
+          roomId: livingRoom.id,
+          name: 'Smart TV',
+          tags: ['electronics', 'entertainment'],
+          createdAt: now.subtract(const Duration(days: 3)),
+          updatedAt: now.subtract(const Duration(days: 3)),
+          assignedUserIds: [adminId, memberId],
+        ),
+        Item(
+          id: _uuid.v4(),
+          roomId: livingRoom.id,
+          name: 'Sofa',
+          tags: ['furniture'],
+          createdAt: now.subtract(const Duration(days: 2)),
+          updatedAt: now.subtract(const Duration(days: 2)),
+          assignedUserIds: [],
+        ),
+        Item(
+          id: _uuid.v4(),
+          roomId: bedroom.id,
+          name: 'Wardrobe',
+          tags: ['furniture', 'storage'],
+          createdAt: now.subtract(const Duration(days: 1)),
+          updatedAt: now.subtract(const Duration(days: 1)),
+          assignedUserIds: [adminId],
+        ),
+      ];
+      for (final i in seedItems) {
+        await itemBox.put(i.id, i);
+      }
+
+      // ── Seed activity log entries ────────────────────────
+      final logBox = Hive.box<ActivityLog>(AppConstants.activityLogBox);
+      final logEntries = [
+        ActivityLog(
+          id: _uuid.v4(),
+          userId: memberId,
+          userName: 'Alex',
+          userAvatarColor: memberColor,
+          actionIndex: ActivityAction.added.index,
+          entityTypeIndex: EntityType.item.index,
+          entityId: seedItems[1].id,
+          entityName: 'Microwave',
+          timestamp: now.subtract(const Duration(days: 4)),
+        ),
+        ActivityLog(
+          id: _uuid.v4(),
+          userId: adminId,
+          userName: adminName,
+          userAvatarColor: adminColor,
+          actionIndex: ActivityAction.added.index,
+          entityTypeIndex: EntityType.item.index,
+          entityId: seedItems[0].id,
+          entityName: 'Rice Cooker',
+          timestamp: now.subtract(const Duration(days: 5)),
+        ),
+        ActivityLog(
+          id: _uuid.v4(),
+          userId: adminId,
+          userName: adminName,
+          userAvatarColor: adminColor,
+          actionIndex: ActivityAction.memberAdded.index,
+          entityTypeIndex: EntityType.member.index,
+          entityId: memberId,
+          entityName: 'Alex',
+          timestamp: now.subtract(const Duration(days: 10)),
+        ),
+        ActivityLog(
+          id: _uuid.v4(),
+          userId: adminId,
+          userName: adminName,
+          userAvatarColor: adminColor,
+          actionIndex: ActivityAction.added.index,
+          entityTypeIndex: EntityType.room.index,
+          entityId: kitchenRoom.id,
+          entityName: 'Kitchen',
+          timestamp: now.subtract(const Duration(days: 11)),
+        ),
+        ActivityLog(
+          id: _uuid.v4(),
+          userId: adminId,
+          userName: adminName,
+          userAvatarColor: adminColor,
+          actionIndex: ActivityAction.added.index,
+          entityTypeIndex: EntityType.floor.index,
+          entityId: firstFloorId,
+          entityName: 'Ground Floor',
+          timestamp: now.subtract(const Duration(days: 12)),
+        ),
+      ];
+      for (final l in logEntries) {
+        await logBox.put(l.id, l);
+      }
     }
   }
 }

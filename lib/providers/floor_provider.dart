@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import '../data/models/floor.dart';
+import '../data/models/activity_log.dart';
+import '../services/activity_log_service.dart';
 import 'repository_providers.dart';
 
 const _uuid = Uuid();
@@ -23,6 +25,12 @@ class FloorsNotifier extends AsyncNotifier<List<Floor>> {
     );
     await ref.read(floorRepositoryProvider).save(floor);
     state = AsyncData(await _fetch());
+    await ActivityLogService().log(
+      action: ActivityAction.added,
+      entityType: EntityType.floor,
+      entityId: floor.id,
+      entityName: floor.name,
+    );
   }
 
   Future<void> saveFloor(Floor floor) async {

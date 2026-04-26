@@ -93,6 +93,22 @@ class ItemCardWidget extends StatelessWidget {
                         .toList(),
                   ),
                 ],
+                // Quantity + stock status
+                if (item.quantity != null) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      _QuantityBadge(
+                          quantity: item.quantity!,
+                          threshold: item.minQuantityThreshold),
+                    ],
+                  ),
+                ],
+                // Expiry indicator
+                if (item.expiryDate != null) ...[
+                  const SizedBox(height: 4),
+                  _ExpiryChip(expiryDate: item.expiryDate!),
+                ],
               ],
             ),
           ),
@@ -104,11 +120,16 @@ class ItemCardWidget extends StatelessWidget {
 
   Widget _buildPhoto({double? width, double? height}) {
     if (item.photoPath != null && File(item.photoPath!).existsSync()) {
+      // cacheWidth caps the decoded bitmap at ~2× the display size (3× DPI
+      // headroom). This avoids holding a 12 MP camera image in memory for a
+      // 60–90 px thumbnail.
+      final cacheW = width != null ? (width * 3).round() : 300;
       return Image.file(
         File(item.photoPath!),
         width: width,
         height: height,
         fit: BoxFit.cover,
+        cacheWidth: cacheW,
       );
     }
     return Container(
@@ -116,6 +137,130 @@ class ItemCardWidget extends StatelessWidget {
       height: height,
       color: const Color(0xFFF0F0F0),
       child: const Icon(Icons.inventory_2_outlined, color: AppTheme.textSecondary, size: 24),
+    );
+  }
+}
+
+// ── Helper widgets ──────────────────────────────────────────────────────────
+
+class _QuantityBadge extends StatelessWidget {
+  final int quantity;
+  final int? threshold;
+
+  const _QuantityBadge({required this.quantity, this.threshold});
+
+  @override
+  Widget build(BuildContext context) {
+    final isOutOfStock = quantity == 0;
+    final isLowStock =
+        threshold != null && quantity > 0 && quantity <= threshold!;
+
+    return Row(
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: Colors.grey[200],
+            borderRadius: BorderRadius.circular(100),
+          ),
+          child: Text(
+            'x$quantity',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: Colors.grey[700],
+            ),
+          ),
+        ),
+        if (isOutOfStock) ...[
+          const SizedBox(width: 4),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: Colors.red[100],
+              borderRadius: BorderRadius.circular(100),
+            ),
+            child: Text(
+              'Out of stock',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Colors.red[700],
+              ),
+            ),
+          ),
+        ] else if (isLowStock) ...[
+          const SizedBox(width: 4),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: Colors.amber[100],
+              borderRadius: BorderRadius.circular(100),
+            ),
+            child: Text(
+              'Low stock',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Colors.amber[800],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ExpiryChip extends StatelessWidget {
+  final DateTime expiryDate;
+
+  const _ExpiryChip({required this.expiryDate});
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final expiry =
+        DateTime(expiryDate.year, expiryDate.month, expiryDate.day);
+    final daysLeft = expiry.difference(today).inDays;
+
+    Color bgColor;
+    Color textColor;
+    String label;
+
+    if (daysLeft < 0) {
+      bgColor = Colors.red[100]!;
+      textColor = Colors.red[700]!;
+      label = 'Expired';
+    } else if (daysLeft <= 7) {
+      bgColor = Colors.red[100]!;
+      textColor = Colors.red[700]!;
+      label = 'Expiring soon';
+    } else if (daysLeft <= 30) {
+      bgColor = Colors.amber[100]!;
+      textColor = Colors.amber[800]!;
+      label = 'Expiring soon';
+    } else {
+      bgColor = Colors.green[100]!;
+      textColor = Colors.green[700]!;
+      label = 'Expires in $daysLeft days';
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(100),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: textColor,
+        ),
+      ),
     );
   }
 }

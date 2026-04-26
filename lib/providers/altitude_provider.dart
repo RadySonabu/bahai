@@ -14,15 +14,23 @@ double pressureToAltitude(double pressureHpa) {
   return 44330.0 * (1.0 - pow(pressureHpa / 1013.25, 1.0 / 5.255));
 }
 
+/// Barometer polling interval.
+/// 2 s is more than fast enough for floor detection — walking a full flight
+/// of stairs takes ~10 s. 500 ms was causing the whole UI to redraw 2× per
+/// second for no practical benefit.
+const _kSamplingPeriod = Duration(seconds: 2);
+
 /// Convenience wrapper around sensors_plus 6.x top-level function.
 Stream<BarometerEvent> _barometerStream() =>
-    barometerEventStream(samplingPeriod: const Duration(milliseconds: 500));
+    barometerEventStream(samplingPeriod: _kSamplingPeriod);
 
 // ── Smoothed altitude (8-reading rolling average) ──────────────────────────
 
 /// Emits smoothed altitude (metres ASL) using an 8-sample rolling average.
-/// Throws [UnsupportedError] if the device has no barometer.
-final smoothedAltitudeProvider = StreamProvider<double>((ref) async* {
+/// autoDispose: cancels the CMAltimeter / Android barometer session as soon
+/// as no widget is watching (e.g. altitude feature disabled, app backgrounded).
+final smoothedAltitudeProvider =
+    StreamProvider.autoDispose<double>((ref) async* {
   final buffer = <double>[];
   const bufferSize = 8;
 
@@ -40,11 +48,17 @@ final smoothedAltitudeProvider = StreamProvider<double>((ref) async* {
 
 // ── Barometer availability check ────────────────────────────────────────────
 
-/// Resolves to true when the device barometer emits at least one reading
-/// within 4 seconds; false otherwise.
-final barometerAvailableProvider = FutureProvider<bool>((ref) async {
+/// Resolves to true when the shared smoothed-altitude stream emits at least
+/// one reading within 10 seconds; false if unavailable or no reading arrives.
+///
+/// Deliberately reuses [smoothedAltitudeProvider] so only ONE CMAltimeter
+/// session is ever open — two concurrent sessions can prevent readings on iOS.
+final barometerAvailableProvider =
+    FutureProvider.autoDispose<bool>((ref) async {
   try {
-    await _barometerStream().first.timeout(const Duration(seconds: 4));
+    await ref
+        .watch(smoothedAltitudeProvider.future)
+        .timeout(const Duration(seconds: 10));
     return true;
   } catch (_) {
     return false;
@@ -56,7 +70,7 @@ final barometerAvailableProvider = FutureProvider<bool>((ref) async {
 /// The floor whose altitude range contains the current smoothed altitude,
 /// or null when no match (altitude unavailable, no floor calibrated, or
 /// altitude tracking is disabled).
-final currentFloorProvider = Provider<Floor?>((ref) {
+final currentFloorProvider = Provider.autoDispose<Floor?>((ref) {
   // Respect the feature toggle — no barometer work when disabled.
   final enabled = ref.watch(altitudeEnabledProvider);
   if (!enabled) return null;
@@ -73,7 +87,8 @@ final currentFloorProvider = Provider<Floor?>((ref) {
 
 // ── Altitude status ─────────────────────────────────────────────────────────
 
-final altitudeStatusProvider = Provider<AltitudeStatus>((ref) {
+final altitudeStatusProvider =
+    Provider.autoDispose<AltitudeStatus>((ref) {
   // Check feature toggle first — avoids subscribing to barometer at all.
   final enabled = ref.watch(altitudeEnabledProvider);
   if (!enabled) return AltitudeStatus.disabled();
@@ -155,4 +170,28 @@ class AltitudeStatus {
 
   String get altitudeLabel =>
       altitudeMeters != null ? '${altitudeMeters!.toStringAsFixed(1)} m' : '—';
+
+  // ── Value equality ──────────────────────────────────────────────────────
+  // Riverpod's Provider skips notifying listeners when the new value == the
+  // old value.  Without this, every barometer tick creates a new AltitudeStatus
+  // instance that is always "different", forcing every watching widget to
+  // rebuild even when nothing meaningful changed.
+  //
+  // Altitude is compared rounded to 1 decimal (matching the display precision)
+  // so a change from 15.31 → 15.34 m does NOT trigger a rebuild.
+
+  double? get _roundedAlt =>
+      altitudeMeters != null ? (altitudeMeters! * 10).roundToDouble() / 10 : null;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! AltitudeStatus) return false;
+    return kind == other.kind &&
+        floor?.id == other.floor?.id &&
+        _roundedAlt == other._roundedAlt;
+  }
+
+  @override
+  int get hashCode => Object.hash(kind, floor?.id, _roundedAlt);
 }

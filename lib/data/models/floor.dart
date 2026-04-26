@@ -16,14 +16,20 @@ class Floor extends HiveObject {
   @HiveField(3)
   DateTime createdAt;
 
-  /// Lower bound of altitude range for this floor (meters above sea level).
-  /// Null means this floor has not been calibrated yet.
   @HiveField(4)
   double? altitudeMin;
 
-  /// Upper bound of altitude range for this floor (meters above sea level).
   @HiveField(5)
   double? altitudeMax;
+
+  @HiveField(6, defaultValue: null)
+  DateTime? updatedAt;
+
+  @HiveField(7, defaultValue: null)
+  DateTime? lastSyncedAt;
+
+  @HiveField(8, defaultValue: null)
+  String? deviceOriginId;
 
   Floor({
     required this.id,
@@ -32,19 +38,48 @@ class Floor extends HiveObject {
     required this.createdAt,
     this.altitudeMin,
     this.altitudeMax,
+    this.updatedAt,
+    this.lastSyncedAt,
+    this.deviceOriginId,
   });
 
-  /// True when this floor has a valid calibrated altitude range.
   bool get isAltitudeCalibrated =>
       altitudeMin != null && altitudeMax != null;
 
-  /// Centre of the calibrated range, used for display.
   double? get altitudeMidpoint =>
       isAltitudeCalibrated ? (altitudeMin! + altitudeMax!) / 2 : null;
 
-  /// Returns true if [altitude] falls within this floor's range.
   bool containsAltitude(double altitude) =>
       isAltitudeCalibrated &&
       altitude >= altitudeMin! &&
       altitude <= altitudeMax!;
+
+  // ── Sync serialisation ───────────────────────────────────
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'order': order,
+        'createdAt': createdAt.toIso8601String(),
+        'updatedAt': (updatedAt ?? createdAt).toIso8601String(),
+        'altitudeMin': altitudeMin,
+        'altitudeMax': altitudeMax,
+        'lastSyncedAt': lastSyncedAt?.toIso8601String(),
+        'deviceOriginId': deviceOriginId,
+      };
+
+  static Floor fromJson(Map<String, dynamic> j) => Floor(
+        id: j['id'] as String,
+        name: j['name'] as String,
+        order: j['order'] as int,
+        createdAt: DateTime.parse(j['createdAt'] as String),
+        updatedAt: j['updatedAt'] != null
+            ? DateTime.parse(j['updatedAt'] as String)
+            : null,
+        altitudeMin: (j['altitudeMin'] as num?)?.toDouble(),
+        altitudeMax: (j['altitudeMax'] as num?)?.toDouble(),
+        lastSyncedAt: j['lastSyncedAt'] != null
+            ? DateTime.parse(j['lastSyncedAt'] as String)
+            : null,
+        deviceOriginId: j['deviceOriginId'] as String?,
+      );
 }

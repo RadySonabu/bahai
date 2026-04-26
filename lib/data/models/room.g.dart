@@ -21,13 +21,16 @@ class RoomAdapter extends TypeAdapter<Room> {
       floorId: fields[1] as String,
       name: fields[2] as String,
       createdAt: fields[3] as DateTime,
+      updatedAt: fields[4] as DateTime?,
+      lastSyncedAt: fields[5] as DateTime?,
+      deviceOriginId: fields[6] as String?,
     );
   }
 
   @override
   void write(BinaryWriter writer, Room obj) {
     writer
-      ..writeByte(4)
+      ..writeByte(7)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -35,7 +38,13 @@ class RoomAdapter extends TypeAdapter<Room> {
       ..writeByte(2)
       ..write(obj.name)
       ..writeByte(3)
-      ..write(obj.createdAt);
+      ..write(obj.createdAt)
+      ..writeByte(4)
+      ..write(obj.updatedAt)
+      ..writeByte(5)
+      ..write(obj.lastSyncedAt)
+      ..writeByte(6)
+      ..write(obj.deviceOriginId);
   }
 
   @override

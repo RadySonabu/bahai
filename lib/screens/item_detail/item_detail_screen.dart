@@ -7,6 +7,10 @@ import '../../data/models/item.dart';
 import '../../providers/floor_provider.dart';
 import '../../providers/room_provider.dart';
 import '../../providers/item_provider.dart';
+import '../../providers/user_provider.dart';
+import '../../services/activity_log_service.dart';
+import '../../data/models/activity_log.dart';
+import '../../shared/widgets/avatar_chip.dart';
 import '../../shared/widgets/tag_chip.dart';
 
 class ItemDetailScreen extends ConsumerWidget {
@@ -18,6 +22,7 @@ class ItemDetailScreen extends ConsumerWidget {
     final items = ref.watch(itemsProvider).valueOrNull ?? [];
     final rooms = ref.watch(roomsProvider).valueOrNull ?? [];
     final floors = ref.watch(floorsProvider).valueOrNull ?? [];
+    final users = ref.watch(usersProvider).valueOrNull ?? [];
 
     Item? item;
     try {
@@ -79,6 +84,9 @@ class ItemDetailScreen extends ConsumerWidget {
                   ? Image.file(
                       File(item.photoPath!),
                       fit: BoxFit.cover,
+                      // Full-width hero — cap at 1080 px wide so a 12 MP
+                      // photo doesn't sit fully decoded in RAM.
+                      cacheWidth: 1080,
                     )
                   : Container(
                       color: AppTheme.chipBg,
@@ -152,10 +160,141 @@ class ItemDetailScreen extends ConsumerWidget {
                           item.tags.map((t) => TagChip(label: t)).toList(),
                     ),
                   ],
+
+                  // Quantity
+                  if (item.quantity != null) ...[
+                    const SizedBox(height: 10),
+                    _InfoRow(
+                      icon: Icons.format_list_numbered,
+                      label: 'Quantity',
+                      value: '${item.quantity}',
+                    ),
+                  ],
+
+                  // Expiry date
+                  if (item.expiryDate != null) ...[
+                    const SizedBox(height: 10),
+                    _InfoRow(
+                      icon: Icons.event_outlined,
+                      label: 'Expires',
+                      value: _formatDate(item.expiryDate!),
+                    ),
+                  ],
+
+                  // Assigned to section
+                  const SizedBox(height: 20),
+                  const Text(
+                    'Assigned to',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Builder(builder: (_) {
+                    final currentItem = item;
+                    final assignedUsers = users
+                        .where((u) =>
+                            currentItem!.assignedUserIds.contains(u.id))
+                        .toList();
+                    if (assignedUsers.isEmpty) {
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF0F0F0),
+                          borderRadius: BorderRadius.circular(100),
+                        ),
+                        child: const Text(
+                          'Unassigned',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                      );
+                    }
+                    return Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      children: assignedUsers
+                          .map((u) => AvatarChip(
+                                name: u.name,
+                                colorHex: u.avatarColor,
+                                showLabel: true,
+                              ))
+                          .toList(),
+                    );
+                  }),
                 ],
               ),
             ),
           ),
+
+          // ── Purchase Info ────────────────────────────────
+          if (_hasPurchaseInfo(item))
+            SliverToBoxAdapter(
+              child: Container(
+                color: AppTheme.surface,
+                margin: const EdgeInsets.only(top: 8),
+                child: ExpansionTile(
+                  title: const Text('Purchase Info',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 15)),
+                  leading: const Icon(Icons.receipt_long_outlined,
+                      color: AppTheme.primary),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      child: Column(
+                        children: [
+                          if (item.purchasePrice != null)
+                            _InfoRow(
+                              icon: Icons.attach_money,
+                              label: 'Price',
+                              value:
+                                  '\$${item.purchasePrice!.toStringAsFixed(2)}',
+                            ),
+                          if (item.purchaseDate != null)
+                            _InfoRow(
+                              icon: Icons.shopping_bag_outlined,
+                              label: 'Purchased',
+                              value: _formatDate(item.purchaseDate!),
+                            ),
+                          if (item.serialNumber != null &&
+                              item.serialNumber!.isNotEmpty)
+                            _InfoRow(
+                              icon: Icons.tag,
+                              label: 'Serial No.',
+                              value: item.serialNumber!,
+                            ),
+                          if (item.warrantyExpiryDate != null)
+                            _InfoRow(
+                              icon: Icons.verified_user_outlined,
+                              label: 'Warranty',
+                              value: _formatDate(item.warrantyExpiryDate!),
+                            ),
+                          if (item.receiptPhotoPath != null &&
+                              File(item.receiptPhotoPath!).existsSync()) ...[
+                            const SizedBox(height: 8),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.file(
+                                File(item.receiptPhotoPath!),
+                                height: 150,
+                                width: double.infinity,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
 
           // ── Edit button ──────────────────────────────────
           SliverToBoxAdapter(
@@ -173,6 +312,15 @@ class ItemDetailScreen extends ConsumerWidget {
     );
   }
 
+  bool _hasPurchaseInfo(Item item) {
+    return item.purchasePrice != null ||
+        item.purchaseDate != null ||
+        (item.serialNumber != null && item.serialNumber!.isNotEmpty) ||
+        item.warrantyExpiryDate != null ||
+        (item.receiptPhotoPath != null &&
+            File(item.receiptPhotoPath!).existsSync());
+  }
+
   String _formatDate(DateTime dt) {
     const months = [
       'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -185,23 +333,29 @@ class ItemDetailScreen extends ConsumerWidget {
     BuildContext context, WidgetRef ref, Item item) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: const Text('Delete Item'),
         content: Text('Delete "${item.name}"? This cannot be undone.'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => dialogContext.pop(false),
             child: const Text('Cancel'),
           ),
           TextButton(
             style: TextButton.styleFrom(foregroundColor: Colors.red),
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => dialogContext.pop(true),
             child: const Text('Delete'),
           ),
         ],
       ),
     );
     if (confirmed == true) {
+      await ActivityLogService().log(
+        action: ActivityAction.deleted,
+        entityType: EntityType.item,
+        entityId: item.id,
+        entityName: item.name,
+      );
       await ref.read(itemsProvider.notifier).delete(item.id);
       if (context.mounted) context.pop();
     }

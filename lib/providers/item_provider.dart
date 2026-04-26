@@ -17,6 +17,7 @@ class ItemsNotifier extends AsyncNotifier<List<Item>> {
     required String roomId,
     required List<String> tags,
     String? photoPath,
+    List<String> assignedUserIds = const [],
   }) async {
     final now = DateTime.now();
     final item = Item(
@@ -27,6 +28,7 @@ class ItemsNotifier extends AsyncNotifier<List<Item>> {
       photoPath: photoPath,
       createdAt: now,
       updatedAt: now,
+      assignedUserIds: assignedUserIds,
     );
     await ref.read(itemRepositoryProvider).save(item);
     state = AsyncData(await _fetch());
@@ -47,7 +49,9 @@ class ItemsNotifier extends AsyncNotifier<List<Item>> {
 final itemsProvider =
     AsyncNotifierProvider<ItemsNotifier, List<Item>>(ItemsNotifier.new);
 
-// Derived: items for a specific room
+// Derived: items for a specific room.
+// NOT autoDispose: watched by RoomDetailScreen while item mutations fire
+// on the same screen — autoDispose causes a Riverpod assertion mid-rebuild.
 final itemsByRoomProvider =
     Provider.family<AsyncValue<List<Item>>, String>((ref, roomId) {
   return ref.watch(itemsProvider).whenData(
@@ -60,7 +64,9 @@ final itemsByRoomProvider =
 });
 
 // Recently added (top 10)
-final recentItemsProvider = Provider<AsyncValue<List<Item>>>((ref) {
+// autoDispose: freed when Home tab is not mounted.
+final recentItemsProvider =
+    Provider.autoDispose<AsyncValue<List<Item>>>((ref) {
   return ref.watch(itemsProvider).whenData(
         (items) => items.take(10).toList(),
       );

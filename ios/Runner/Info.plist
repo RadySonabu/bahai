@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Bahai</string>
+	<string>HomeStock</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -15,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>bahai</string>
+	<string>HomeStock</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -26,6 +26,26 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+
+	<!-- ── Permission usage descriptions ────────────────────────────────── -->
+
+	<!-- sensors_plus: barometer uses CoreMotion (CMAltimeter) -->
+	<key>NSMotionUsageDescription</key>
+	<string>HomeStock uses the barometer to detect which floor of your home you're on.</string>
+
+	<!-- image_picker: camera access -->
+	<key>NSCameraUsageDescription</key>
+	<string>HomeStock uses the camera so you can photograph items in your inventory.</string>
+
+	<!-- image_picker: reading existing photos -->
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>HomeStock accesses your photo library so you can attach photos to inventory items.</string>
+
+	<!-- image_picker: saving photos to the library -->
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>HomeStock can save item photos to your photo library.</string>
+
+	<!-- ── Scene / lifecycle ─────────────────────────────────────────────── -->
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -53,11 +73,11 @@
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
+
+	<!-- Portrait-only on iPhone (matches Android behaviour) -->
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>

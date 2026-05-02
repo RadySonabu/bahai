@@ -10,7 +10,7 @@ import '../providers/item_fields_provider.dart';
 
 // ── Quick Action Model ─────────────────────────────────────────────────────
 
-enum QuickActionType { addItem, shoppingList, lendItem, startPacking }
+enum QuickActionType { addItem, shoppingList, lendItem, startPacking, useItem }
 
 class QuickActionItem {
   final QuickActionType type;
@@ -153,6 +153,9 @@ enum HomeCardType {
   movingProgress,
   recentlyAdded,
   tasks,
+  homeSafety,
+  choreLeaderboard,
+  emergencyInfoSetup,
 }
 
 class HomeCard {

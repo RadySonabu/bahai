@@ -41,6 +41,36 @@ class AppConstants {
   // Home Tasks
   static const String homeTaskBox = 'home_tasks';
 
+  // ── Daily Routines ────────────────────────────────────────
+  static const String locationHistoryBox = 'location_history';
+  static const String notifyStockAlertsKey = 'notify_stock_alerts';
+  static const String findModeKey = 'find_mode_enabled';
+
+  // ── Chore Rotation ────────────────────────────────────────
+  static const String choreDefinitionsBox = 'chore_definitions';
+  static const String choreCompletionsBox = 'chore_completions';
+  static const String choreScoresBox = 'chore_scores';
+  static const String notifyChoresKey = 'notify_chores';
+
+  // ── Home Safety ───────────────────────────────────────────
+  static const String safetyItemsBox = 'safety_items';
+  static const String safetyPresetsLoadedKey = 'safety_presets_loaded';
+  static const String notifySafetyKey = 'notify_safety';
+
+  // ── Emergency Info ────────────────────────────────────────
+  static const String householdEmergencyBox = 'household_emergency';
+  static const String memberProfilesBox = 'member_profiles';
+  static const String emergencyInfoDismissedKey = 'emergency_info_dismissed';
+
+  // ── Utility Meters ────────────────────────────────────────
+  static const String utilityMetersBox = 'utility_meters';
+  static const String meterReadingsBox = 'meter_readings';
+  static const String notifyUtilitiesKey = 'notify_utilities';
+  static const String notifyUsageSpikeKey = 'notify_usage_spike';
+
+  // ── Manuals ───────────────────────────────────────────────
+  static const String manualsBox = 'manuals';
+
   // ── LAN Sync ──────────────────────────────────────────────
   // Hive boxes (all Box<String> — values are JSON-encoded)
   static const String knownDevicesBox = 'known_devices';

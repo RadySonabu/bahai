@@ -23,12 +23,18 @@ dependencies:
   flutter_local_notifications: ^17.2.3
   timezone: ^0.9.4
 
+  url_launcher: ^6.3.1
+  google_mlkit_text_recognition: ^0.13.0
+  file_picker: ^8.1.2
+  syncfusion_flutter_pdfviewer: ^26.2.14
+  fl_chart: ^0.69.0
+
   # LAN Sync
   shelf: ^1.4.2
   shelf_router: ^1.1.4
-  bonsoir: ^4.2.0          # mDNS advertise + browse (multicast_dns is browse-only)
+  bonsoir: ^6.0.3          # mDNS advertise + browse (multicast_dns is browse-only)
   connectivity_plus: ^6.0.3
-  workmanager: ^0.5.2
+  workmanager: ^0.9.0
   device_info_plus: ^10.1.0
 
 dev_dependencies:

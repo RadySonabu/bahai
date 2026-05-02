@@ -45,6 +45,14 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>HomeStock can save item photos to your photo library.</string>
 
+	<!-- bonsoir: LAN sync discovery requires local network access -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>HomeStock uses your local network to sync inventory with other devices in your home.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_homestock._tcp</string>
+	</array>
+
 	<!-- ── Scene / lifecycle ─────────────────────────────────────────────── -->
 	<key>UIApplicationSceneManifest</key>
 	<dict>

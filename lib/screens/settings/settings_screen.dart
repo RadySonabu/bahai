@@ -13,6 +13,7 @@ import '../../providers/notification_settings_provider.dart';
 import '../../providers/moving_provider.dart';
 import '../../providers/activity_log_provider.dart';
 import '../../providers/home_settings_provider.dart';
+import '../../providers/lan_sync_provider.dart';
 import '../../services/home_screen_service.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -650,11 +651,115 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ],
                   ),
                 ),
+                const Divider(height: 1, indent: 16),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: const [
+                            Text('Stock alerts',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 14)),
+                            SizedBox(height: 2),
+                            Text(
+                                'Notify when an item goes out of stock',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.textSecondary)),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: notifSettings['notifyStockAlerts'] as bool? ??
+                            true,
+                        onChanged: (v) => ref
+                            .read(notificationSettingsProvider.notifier)
+                            .setNotifyStockAlerts(v),
+                        activeThumbColor: AppTheme.primary,
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, indent: 16),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: const [
+                            Text('Chore reminders',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 14)),
+                            SizedBox(height: 2),
+                            Text(
+                                'Notify when a chore is due',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.textSecondary)),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: notifSettings['notifyChores'] as bool? ?? true,
+                        onChanged: (v) => ref
+                            .read(notificationSettingsProvider.notifier)
+                            .setNotifyChores(v),
+                        activeThumbColor: AppTheme.primary,
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, indent: 16),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: const [
+                            Text('Safety check reminders',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 14)),
+                            SizedBox(height: 2),
+                            Text(
+                                'Notify when a safety item is due for inspection',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.textSecondary)),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: notifSettings['notifySafety'] as bool? ?? true,
+                        onChanged: (v) => ref
+                            .read(notificationSettingsProvider.notifier)
+                            .setNotifySafety(v),
+                        activeThumbColor: AppTheme.primary,
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
 
           // ── About ───────────────────────────────────────────
+          // ── LAN Sync ─────────────────────────────────────────
+          _SectionHeader('LAN Sync'),
+          _SyncSection(),
+
           _SectionHeader('About'),
           _Card(
             child: Column(
@@ -688,6 +793,316 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ],
       ),
     );
+  }
+}
+
+// ── LAN Sync section ──────────────────────────────────────────────────────────
+
+class _SyncSection extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(syncSettingsProvider);
+    final conflictCount = ref.watch(conflictCountProvider);
+    final repo = ref.watch(syncRepoProvider);
+    final lastSync = repo.lastSyncAt;
+
+    final intervals = [1, 2, 5, 10, 30];
+
+    return _Card(
+      child: Column(
+        children: [
+          // Enable sync toggle
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Enable LAN Sync',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: const Text(
+              'Auto-sync with devices on the same Wi-Fi',
+              style:
+                  TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            ),
+            value: settings.enabled,
+            onChanged: (v) =>
+                ref.read(syncSettingsProvider.notifier).setEnabled(v),
+          ),
+
+          if (settings.enabled) ...[
+            const Divider(height: 1),
+
+            // Sync interval
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Sync Interval',
+                            style:
+                                TextStyle(fontWeight: FontWeight.w700)),
+                        Text('How often to sync in foreground',
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.textSecondary)),
+                      ],
+                    ),
+                  ),
+                  DropdownButton<int>(
+                    value: intervals.contains(settings.intervalMinutes)
+                        ? settings.intervalMinutes
+                        : 5,
+                    underline: const SizedBox.shrink(),
+                    items: intervals
+                        .map((m) => DropdownMenuItem(
+                              value: m,
+                              child: Text('${m}m'),
+                            ))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) {
+                        ref
+                            .read(syncSettingsProvider.notifier)
+                            .setInterval(v);
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+
+            const Divider(height: 1),
+
+            // Sync Now
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Sync Now',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(
+                lastSync != null
+                    ? 'Last synced ${_relTime(lastSync)}'
+                    : 'Never synced',
+                style: const TextStyle(
+                    fontSize: 12, color: AppTheme.textSecondary),
+              ),
+              trailing: const Icon(Icons.sync, color: AppTheme.primary),
+              onTap: () =>
+                  ref.read(syncEngineProvider).sync(),
+            ),
+
+            const Divider(height: 1),
+
+            // Resolve conflicts
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Resolve Conflicts',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(
+                conflictCount == 0
+                    ? 'No pending conflicts'
+                    : '$conflictCount pending',
+                style: TextStyle(
+                    fontSize: 12,
+                    color: conflictCount > 0
+                        ? Colors.amber
+                        : AppTheme.textSecondary),
+              ),
+              trailing: conflictCount > 0
+                  ? Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.amber,
+                        borderRadius: BorderRadius.circular(100),
+                      ),
+                      child: Text('$conflictCount',
+                          style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white)),
+                    )
+                  : const Icon(Icons.chevron_right),
+              onTap: () => context.push('/sync/conflicts'),
+            ),
+
+            const Divider(height: 1),
+
+            // Join household
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Join Existing Household',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text(
+                'Import data from another HomeStock device',
+                style:
+                    TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push('/sync/join'),
+            ),
+
+            const Divider(height: 1),
+
+            // Discovery diagnostics
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Discovery Diagnostics',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text(
+                'Real-time mDNS log + manual peer entry',
+                style: TextStyle(
+                    fontSize: 12, color: AppTheme.textSecondary),
+              ),
+              leading: const Icon(Icons.bug_report_outlined,
+                  color: AppTheme.textSecondary),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push('/sync/diagnostics'),
+            ),
+
+            const Divider(height: 1),
+
+            // Known devices
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Known Devices',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(
+                '${repo.knownDevices.length} device(s) remembered',
+                style: const TextStyle(
+                    fontSize: 12, color: AppTheme.textSecondary),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _showKnownDevices(context, ref),
+            ),
+
+            const Divider(height: 1),
+
+            // Reset sync data
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Reset Sync Data',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w700, color: Colors.red)),
+              subtitle: const Text(
+                'Clears all sync history and known devices',
+                style:
+                    TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+              ),
+              trailing: const Icon(Icons.delete_outline, color: Colors.red),
+              onTap: () => _confirmResetSync(context, ref),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  String _relTime(DateTime t) {
+    final diff = DateTime.now().difference(t);
+    if (diff.inMinutes < 1) return 'just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
+
+  void _showKnownDevices(BuildContext context, WidgetRef ref) {
+    final repo = ref.read(syncRepoProvider);
+    final devices = repo.knownDevices;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: DraggableScrollableSheet(
+          initialChildSize: 0.5,
+          expand: false,
+          builder: (_, ctrl) => Column(
+            children: [
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('Known Devices',
+                    style: TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w800)),
+              ),
+              Expanded(
+                child: ListView.separated(
+                  controller: ctrl,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: devices.length,
+                  separatorBuilder: (ctx, i) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final d = devices[i];
+                    return Dismissible(
+                      key: ValueKey(d.deviceId),
+                      direction: DismissDirection.endToStart,
+                      background: Container(
+                        color: Colors.red,
+                        alignment: Alignment.centerRight,
+                        padding: const EdgeInsets.only(right: 16),
+                        child: const Icon(Icons.delete,
+                            color: Colors.white),
+                      ),
+                      onDismissed: (_) => repo.forgetDevice(d.deviceId),
+                      child: ListTile(
+                        leading: Icon(
+                          d.platform == 'android'
+                              ? Icons.android
+                              : Icons.apple,
+                          color: AppTheme.textSecondary,
+                        ),
+                        title: Text(d.deviceName),
+                        subtitle: Text(d.ipAddress,
+                            style: const TextStyle(fontSize: 11)),
+                        trailing: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: d.isOnline
+                                ? Colors.green
+                                : d.isRecent
+                                    ? Colors.amber
+                                    : Colors.grey,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmResetSync(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Reset Sync Data?'),
+        content: const Text(
+            'This will clear all known devices, sync history, and pending conflicts. '
+            'Your local data is not affected.'),
+        actions: [
+          TextButton(
+              onPressed: () => dialogContext.pop(false),
+              child: const Text('Cancel')),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            onPressed: () => dialogContext.pop(true),
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await ref.read(syncRepoProvider).resetSyncData();
+      ref.read(pendingConflictsProvider.notifier).refresh();
+    }
   }
 }
 
@@ -1182,6 +1597,8 @@ String _qaLabel(QuickActionType type) {
       return 'Lend Item';
     case QuickActionType.startPacking:
       return 'Start Packing';
+    case QuickActionType.useItem:
+      return 'Use Item';
   }
 }
 

@@ -19,6 +19,11 @@ import '../../providers/home_screen_provider.dart';
 import '../../providers/home_task_provider.dart';
 import '../../services/home_screen_service.dart';
 import '../../data/models/home_task.dart';
+import '../../providers/lan_sync_provider.dart';
+import '../../providers/chore_provider.dart';
+import '../../providers/safety_provider.dart';
+import '../../providers/emergency_provider.dart';
+import '../../screens/sync/sync_status_sheet.dart';
 import '../../shared/widgets/avatar_chip.dart';
 import '../../shared/widgets/moving_mode_banner.dart';
 
@@ -99,6 +104,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         title: const _AppBarTitle(),
         titleSpacing: 0,
         actions: [
+          // SOS button — always visible, one tap to Emergency Info
+          IconButton(
+            icon: const Icon(Icons.sos, color: Colors.red),
+            tooltip: 'Emergency Info',
+            onPressed: () => context.push('/emergency'),
+          ),
+          const SyncStatusIcon(),
           IconButton(
             icon: const Icon(Icons.settings_outlined),
             onPressed: () => context.push('/settings'),
@@ -216,9 +228,37 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       ));
     }
 
+    // Home Safety
+    final safetyItems = ref.watch(safetyProvider).valueOrNull ?? [];
+    if (safetyItems.isNotEmpty) {
+      final attentionCount = safetyItems.where((i) => i.needsAttention).length;
+      cards.add(HomeCard(
+        type: HomeCardType.homeSafety,
+        urgencyScore: attentionCount > 0 ? 72 : 15,
+      ));
+    }
+
+    // Chore Leaderboard (only if 2+ members and completions exist)
+    final choreScores = ref.watch(choreScoresProvider).valueOrNull ?? [];
+    if (data.totalUsers >= 2 && choreScores.isNotEmpty) {
+      cards.add(HomeCard(type: HomeCardType.choreLeaderboard, urgencyScore: 25));
+    }
+
+    // Emergency Info setup nudge
+    final emergencyInfo = ref.watch(emergencyInfoProvider).valueOrNull;
+    if (emergencyInfo == null || !emergencyInfo.isMinimallyFilled) {
+      cards.add(HomeCard(type: HomeCardType.emergencyInfoSetup, urgencyScore: 35));
+    }
+
     cards.sort((a, b) => b.urgencyScore.compareTo(a.urgencyScore));
 
     final widgets = <Widget>[];
+
+    // Conflict banner — always first if present (urgency 95 > everything)
+    final conflictCount = ref.watch(conflictCountProvider);
+    if (conflictCount > 0) {
+      widgets.add(_SyncConflictBanner(count: conflictCount));
+    }
     for (int i = 0; i < cards.length; i++) {
       widgets.add(_buildCardWidget(cards[i], data, context));
       if (i < cards.length - 1) {
@@ -259,6 +299,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         );
       case HomeCardType.tasks:
         return const _TasksHomeCard();
+      case HomeCardType.homeSafety:
+        return const _SafetyHomeCard();
+      case HomeCardType.choreLeaderboard:
+        return const _ChoreLeaderboardHomeCard();
+      case HomeCardType.emergencyInfoSetup:
+        return const _EmergencyInfoSetupCard();
     }
   }
 }
@@ -399,6 +445,8 @@ class _QuickActionButton extends StatelessWidget {
           hasActive ? 'View Packing' : 'Start Packing',
           '/utilities/moving',
         );
+      case QuickActionType.useItem:
+        return (Icons.remove_circle_outline, 'Use Item', '/search');
     }
   }
 }
@@ -436,6 +484,8 @@ class _SpeedDialFab extends StatelessWidget {
           hasActiveSession ? 'View Packing' : 'Start Packing',
           '/utilities/moving',
         );
+      case QuickActionType.useItem:
+        return (Icons.remove_circle_outline, 'Use Item', '/search');
     }
   }
 
@@ -820,7 +870,7 @@ class _OverdueLendingsCard extends StatelessWidget {
 
 // ── Stock Alerts Card ──────────────────────────────────────────────────────
 
-class _StockAlertsCard extends StatelessWidget {
+class _StockAlertsCard extends ConsumerStatefulWidget {
   final List<Item> outOfStock;
   final List<Item> lowStock;
   final List<Room> rooms;
@@ -832,11 +882,21 @@ class _StockAlertsCard extends StatelessWidget {
   });
 
   @override
+  ConsumerState<_StockAlertsCard> createState() => _StockAlertsCardState();
+}
+
+class _StockAlertsCardState extends ConsumerState<_StockAlertsCard> {
+  // itemId → new restock qty (pending before Save is tapped)
+  final Map<String, int> _restockQty = {};
+  String? _restockingItemId;
+
+  @override
   Widget build(BuildContext context) {
-    final dotColor = outOfStock.isNotEmpty ? Colors.red : Colors.amber;
+    final dotColor =
+        widget.outOfStock.isNotEmpty ? Colors.red : Colors.amber;
     final combined = [
-      ...outOfStock.map((i) => (i, true)),
-      ...lowStock.map((i) => (i, false)),
+      ...widget.outOfStock.map((i) => (i, true)),
+      ...widget.lowStock.map((i) => (i, false)),
     ].take(5).toList();
 
     return _cardShell(
@@ -848,76 +908,116 @@ class _StockAlertsCard extends StatelessWidget {
           ...combined.map(((Item, bool) pair) {
             final item = pair.$1;
             final isOut = pair.$2;
-            final room = rooms.where((r) => r.id == item.roomId).firstOrNull;
-            return GestureDetector(
-              onTap: () => context.push('/item/${item.id}'),
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.name,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.textPrimary,
-                            ),
+            final room = widget.rooms
+                .where((r) => r.id == item.roomId)
+                .firstOrNull;
+            final isRestocking = _restockingItemId == item.id;
+            final currentRestock =
+                _restockQty[item.id] ?? (item.quantity ?? 0);
+
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  GestureDetector(
+                    onTap: () => context.push('/item/${item.id}'),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.name,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.textPrimary,
+                                ),
+                              ),
+                              if (room != null)
+                                Text(
+                                  room.name,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.textSecondary,
+                                  ),
+                                ),
+                            ],
                           ),
-                          if (room != null)
-                            Text(
-                              room.name,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppTheme.textSecondary,
+                        ),
+                        // Status badge
+                        if (!isRestocking)
+                          _StockBadge(isOut: isOut, qty: item.quantity),
+                        const SizedBox(width: 8),
+                        // Quick Restock button
+                        if (!isRestocking)
+                          GestureDetector(
+                            onTap: () => setState(() {
+                              _restockingItemId = item.id;
+                              _restockQty[item.id] = item.quantity ?? 0;
+                            }),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.green[50],
+                                borderRadius: BorderRadius.circular(100),
+                                border: Border.all(
+                                    color: Colors.green[300]!),
+                              ),
+                              child: Text(
+                                'Restock',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.green[700],
+                                ),
                               ),
                             ),
-                        ],
-                      ),
+                          ),
+                      ],
                     ),
-                    if (isOut)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.red[50],
-                          borderRadius: BorderRadius.circular(100),
-                          border: Border.all(color: Colors.red[300]!),
+                  ),
+                  // Inline restock stepper
+                  if (isRestocking) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        // Stepper
+                        _MiniStepper(
+                          value: currentRestock,
+                          onDecrement: currentRestock > 0
+                              ? () => setState(() =>
+                                  _restockQty[item.id] = currentRestock - 1)
+                              : null,
+                          onIncrement: () => setState(
+                              () => _restockQty[item.id] = currentRestock + 1),
                         ),
-                        child: Text(
-                          'Out of stock',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.red[700],
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () =>
+                              setState(() => _restockingItemId = null),
+                          child: const Text('Cancel'),
+                        ),
+                        const SizedBox(width: 4),
+                        FilledButton(
+                          onPressed: () => _saveRestock(item, currentRestock),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.green[600],
+                            visualDensity: VisualDensity.compact,
                           ),
+                          child: const Text('Save'),
                         ),
-                      )
-                    else
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.amber[50],
-                          borderRadius: BorderRadius.circular(100),
-                          border: Border.all(color: Colors.amber[300]!),
-                        ),
-                        child: Text(
-                          'x${item.quantity}',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.amber[800],
-                          ),
-                        ),
-                      ),
+                      ],
+                    ),
                   ],
-                ),
+                ],
               ),
             );
           }),
-          if (outOfStock.length + lowStock.length > 5) ...[
+          if (widget.outOfStock.length + widget.lowStock.length > 5) ...[
             const SizedBox(height: 4),
             GestureDetector(
               onTap: () => context.push('/search'),
@@ -935,6 +1035,111 @@ class _StockAlertsCard extends StatelessWidget {
       ),
     );
   }
+
+  Future<void> _saveRestock(Item item, int newQty) async {
+    setState(() => _restockingItemId = null);
+    await ref.read(itemsProvider.notifier).updateQuantity(item.id, newQty);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Restocked ${item.name} (x$newQty)'),
+        backgroundColor: Colors.green[700],
+      ),
+    );
+  }
+}
+
+class _StockBadge extends StatelessWidget {
+  final bool isOut;
+  final int? qty;
+
+  const _StockBadge({required this.isOut, this.qty});
+
+  @override
+  Widget build(BuildContext context) {
+    if (isOut) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: Colors.red[50],
+          borderRadius: BorderRadius.circular(100),
+          border: Border.all(color: Colors.red[300]!),
+        ),
+        child: Text(
+          'Out of stock',
+          style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: Colors.red[700]),
+        ),
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.amber[50],
+        borderRadius: BorderRadius.circular(100),
+        border: Border.all(color: Colors.amber[300]!),
+      ),
+      child: Text(
+        'x${qty ?? 0}',
+        style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: Colors.amber[800]),
+      ),
+    );
+  }
+}
+
+class _MiniStepper extends StatelessWidget {
+  final int value;
+  final VoidCallback? onDecrement;
+  final VoidCallback onIncrement;
+
+  const _MiniStepper({
+    required this.value,
+    required this.onDecrement,
+    required this.onIncrement,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _stepBtn(Icons.remove, onDecrement),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Text(
+            '$value',
+            style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: AppTheme.textPrimary),
+          ),
+        ),
+        _stepBtn(Icons.add, onIncrement),
+      ],
+    );
+  }
+
+  Widget _stepBtn(IconData icon, VoidCallback? onTap) => GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: onTap != null ? AppTheme.chipBg : Colors.grey[100],
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+                color: onTap != null ? Colors.grey[300]! : Colors.grey[200]!),
+          ),
+          child: Icon(icon,
+              size: 16,
+              color: onTap != null ? AppTheme.primary : Colors.grey[300]),
+        ),
+      );
 }
 
 // ── Moving Progress Card ───────────────────────────────────────────────────
@@ -1469,6 +1674,438 @@ class _ProfileSwitcher extends ConsumerWidget {
               );
             }),
             const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Safety Home Card ──────────────────────────────────────────────────────────
+
+class _SafetyHomeCard extends ConsumerWidget {
+  const _SafetyHomeCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final safetyAsync = ref.watch(safetyProvider);
+    final items = safetyAsync.valueOrNull ?? [];
+    final attentionItems = items
+        .where((i) =>
+            i.status.name == 'needsAttention' ||
+            i.status.name == 'expired' ||
+            i.status.name == 'missing')
+        .toList();
+    final overdueItems = items.where((i) {
+      if (i.nextCheckDueAt == null) return false;
+      return i.nextCheckDueAt!.isBefore(DateTime.now());
+    }).toList();
+    final totalNeedingAttention = {
+      ...attentionItems,
+      ...overdueItems,
+    }.length;
+
+    DateTime? lastFullCheckDate;
+    if (items.isNotEmpty && totalNeedingAttention == 0) {
+      final checked = items
+          .where((i) => i.lastCheckedAt != null)
+          .map((i) => i.lastCheckedAt!)
+          .toList();
+      if (checked.isNotEmpty) {
+        checked.sort((a, b) => b.compareTo(a));
+        lastFullCheckDate = checked.first;
+      }
+    }
+
+    return GestureDetector(
+      onTap: () => context.push('/utilities/safety'),
+      child: _cardShell(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                _cardHeader('Home Safety', Colors.orange),
+                const Spacer(),
+                const Icon(Icons.chevron_right,
+                    size: 16, color: AppTheme.textSecondary),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (totalNeedingAttention == 0) ...[
+              Row(
+                children: [
+                  const Icon(Icons.check_circle,
+                      color: Colors.green, size: 20),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'All Clear ✅',
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.green),
+                  ),
+                  if (lastFullCheckDate != null) ...[
+                    const Spacer(),
+                    Text(
+                      _relativeDate(lastFullCheckDate),
+                      style: const TextStyle(
+                          fontSize: 11, color: AppTheme.textSecondary),
+                    ),
+                  ],
+                ],
+              ),
+            ] else ...[
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.red[50],
+                      borderRadius: BorderRadius.circular(100),
+                    ),
+                    child: Text(
+                      '$totalNeedingAttention item${totalNeedingAttention == 1 ? '' : 's'} need attention',
+                      style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.red),
+                    ),
+                  ),
+                ],
+              ),
+              if (attentionItems.isNotEmpty || overdueItems.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Builder(builder: (_) {
+                  final preview = [
+                    ...overdueItems,
+                    ...attentionItems
+                        .where((i) => !overdueItems.contains(i)),
+                  ].take(2).toList();
+                  return Column(
+                    children: preview
+                        .map((item) => Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.warning_amber_rounded,
+                                      size: 14,
+                                      color: item.status.name == 'expired'
+                                          ? Colors.red
+                                          : Colors.orange),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      item.name,
+                                      style: const TextStyle(
+                                          fontSize: 12,
+                                          color: AppTheme.textSecondary),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ))
+                        .toList(),
+                  );
+                }),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _relativeDate(DateTime date) {
+    final diff = DateTime.now().difference(date).inDays;
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Yesterday';
+    return '$diff days ago';
+  }
+}
+
+// ── Chore Leaderboard Home Card ────────────────────────────────────────────────
+
+class _ChoreLeaderboardHomeCard extends ConsumerWidget {
+  const _ChoreLeaderboardHomeCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scoresAsync = ref.watch(choreScoresProvider);
+    final users = ref.watch(usersProvider).valueOrNull ?? [];
+    final activeUser = ref.watch(activeUserProvider);
+    final scores = scoresAsync.valueOrNull ?? [];
+
+    if (scores.isEmpty) return const SizedBox.shrink();
+
+    scores.sort((a, b) => b.totalPoints.compareTo(a.totalPoints));
+    final top = scores.first;
+    final topUser = users.where((u) => u.id == top.userId).firstOrNull;
+    final myScore = activeUser != null
+        ? scores.where((s) => s.userId == activeUser.id).firstOrNull
+        : null;
+    final myRank = myScore != null ? scores.indexOf(myScore) + 1 : null;
+
+    return GestureDetector(
+      onTap: () => context.push('/utilities/chores/leaderboard'),
+      child: _cardShell(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                _cardHeader('Chore Leaderboard', Colors.amber),
+                const Spacer(),
+                const Icon(Icons.chevron_right,
+                    size: 16, color: AppTheme.textSecondary),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                // #1 entry
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFFFD700),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Center(
+                    child: Text('1',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    topUser?.name ?? 'Unknown',
+                    style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textPrimary),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Text(
+                  '${top.totalPoints} pts',
+                  style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.primary),
+                ),
+                if (top.currentStreak > 0) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.orange[50],
+                      borderRadius: BorderRadius.circular(100),
+                    ),
+                    child: Text(
+                      '🔥 ${top.currentStreak}d',
+                      style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.deepOrange),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            if (myScore != null &&
+                myScore.userId != top.userId) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: AppTheme.primary.withValues(alpha: 0.15),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: Text(
+                        '#$myRank',
+                        style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.primary),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'You',
+                    style: const TextStyle(
+                        fontSize: 13,
+                        color: AppTheme.textSecondary),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '${myScore.totalPoints} pts',
+                    style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textPrimary),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Emergency Info Setup Card ─────────────────────────────────────────────────
+
+class _EmergencyInfoSetupCard extends ConsumerWidget {
+  const _EmergencyInfoSetupCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return GestureDetector(
+      onTap: () => context.push('/emergency/edit-household'),
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.red[50],
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.red.withValues(alpha: 0.25)),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x0A000000), blurRadius: 8, offset: Offset(0, 2)),
+          ],
+        ),
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.red.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.sos, color: Colors.red, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Set Up Emergency Info',
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.textPrimary),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Add your home address and emergency contacts so your household is prepared.',
+                    style: TextStyle(
+                        fontSize: 12, color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.red,
+                      borderRadius: BorderRadius.circular(100),
+                    ),
+                    child: const Text(
+                      'Set Up Now',
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right,
+                size: 18, color: AppTheme.textSecondary),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Sync Conflict Banner ──────────────────────────────────────────────────────
+
+class _SyncConflictBanner extends StatelessWidget {
+  final int count;
+  const _SyncConflictBanner({required this.count});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => context.push('/sync/conflicts'),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: Colors.amber.shade50,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.amber.shade300),
+          boxShadow: [
+            BoxShadow(
+                color: Colors.amber.withValues(alpha: 0.12),
+                blurRadius: 6,
+                offset: const Offset(0, 2)),
+          ],
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.warning_amber_rounded,
+                color: Colors.amber, size: 22),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '⚠️ $count sync conflict${count == 1 ? '' : 's'} need your attention',
+                    style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textPrimary),
+                  ),
+                  const Text(
+                    'Tap to resolve',
+                    style: TextStyle(
+                        fontSize: 11, color: AppTheme.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.amber,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text(
+                'Resolve Now',
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white),
+              ),
+            ),
           ],
         ),
       ),

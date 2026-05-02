@@ -9,7 +9,16 @@ class ItemCardWidget extends StatelessWidget {
   final Item item;
   final bool compact;
 
-  const ItemCardWidget({super.key, required this.item, this.compact = false});
+  /// Called when the user taps the "−1" consume button.
+  /// Supply this to show the button; omit it to hide.
+  final VoidCallback? onConsume;
+
+  const ItemCardWidget({
+    super.key,
+    required this.item,
+    this.compact = false,
+    this.onConsume,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -112,7 +121,16 @@ class ItemCardWidget extends StatelessWidget {
               ],
             ),
           ),
-          const Icon(Icons.chevron_right, color: AppTheme.textSecondary, size: 20),
+          // Consume button (−1)
+          if (onConsume != null && item.quantity != null) ...[
+            const SizedBox(width: 4),
+            _ConsumeButton(
+              disabled: item.quantity! <= 0,
+              onTap: onConsume!,
+            ),
+          ] else
+            const Icon(Icons.chevron_right,
+                color: AppTheme.textSecondary, size: 20),
         ],
       ),
     );
@@ -142,6 +160,40 @@ class ItemCardWidget extends StatelessWidget {
 }
 
 // ── Helper widgets ──────────────────────────────────────────────────────────
+
+class _ConsumeButton extends StatelessWidget {
+  final bool disabled;
+  final VoidCallback onTap;
+
+  const _ConsumeButton({required this.disabled, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: disabled ? null : onTap,
+      child: Container(
+        width: 32,
+        height: 32,
+        decoration: BoxDecoration(
+          color: disabled
+              ? Colors.grey[200]
+              : AppTheme.primary.withValues(alpha: 0.12),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: disabled ? Colors.grey[300]! : AppTheme.primary,
+            width: 1.5,
+          ),
+        ),
+        child: Icon(
+          Icons.remove,
+          size: 16,
+          color: disabled ? Colors.grey[400] : AppTheme.primary,
+        ),
+      ),
+    );
+  }
+}
 
 class _QuantityBadge extends StatelessWidget {
   final int quantity;

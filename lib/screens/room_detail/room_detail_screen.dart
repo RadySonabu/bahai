@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/theme/app_theme.dart';
+import '../../data/models/item.dart';
 import '../../data/models/room.dart';
 import '../../providers/room_provider.dart';
 import '../../providers/item_provider.dart';
@@ -19,11 +22,54 @@ class RoomDetailScreen extends ConsumerStatefulWidget {
 class _RoomDetailScreenState extends ConsumerState<RoomDetailScreen> {
   String _filterTag = '';
   final _searchCtrl = TextEditingController();
+  // Debounce timer per item to prevent double-taps
+  final Map<String, Timer> _consumeTimers = {};
 
   @override
   void dispose() {
     _searchCtrl.dispose();
+    for (final t in _consumeTimers.values) {
+      t.cancel();
+    }
     super.dispose();
+  }
+
+  Future<void> _consume(Item item, Room? room) async {
+    if (item.quantity == null || item.quantity! <= 0) return;
+
+    // Debounce: ignore taps within 300 ms
+    if (_consumeTimers.containsKey(item.id)) return;
+    _consumeTimers[item.id] = Timer(const Duration(milliseconds: 300), () {
+      _consumeTimers.remove(item.id);
+    });
+
+    HapticFeedback.lightImpact();
+
+    final newQty =
+        await ref.read(itemsProvider.notifier).consume(item.id, 1);
+
+    if (!mounted) return;
+
+    if (newQty == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${item.name} is out of stock — added to shopping list',
+          ),
+          backgroundColor: Colors.red[700],
+          duration: const Duration(seconds: 3),
+        ),
+      );
+    } else if (item.minQuantityThreshold != null &&
+        newQty <= item.minQuantityThreshold!) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${item.name} is running low (x$newQty left)'),
+          backgroundColor: Colors.amber[800],
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   @override
@@ -195,7 +241,7 @@ class _RoomDetailScreenState extends ConsumerState<RoomDetailScreen> {
 
               // ── Items List ───────────────────────────────────
               Expanded(
-                child: _buildList(filtered),
+                child: _buildList(filtered, room),
               ),
             ],
           );
@@ -204,7 +250,7 @@ class _RoomDetailScreenState extends ConsumerState<RoomDetailScreen> {
     );
   }
 
-  Widget _buildList(List items) {
+  Widget _buildList(List<Item> items, Room? room) {
     final query = _searchCtrl.text.trim().toLowerCase();
     final displayed = query.isEmpty
         ? items
@@ -243,7 +289,15 @@ class _RoomDetailScreenState extends ConsumerState<RoomDetailScreen> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
       itemCount: displayed.length,
       separatorBuilder: (context, index) => const SizedBox(height: 8),
-      itemBuilder: (context, i) => ItemCardWidget(item: displayed[i]),
+      itemBuilder: (context, i) {
+        final item = displayed[i];
+        return ItemCardWidget(
+          item: item,
+          onConsume: item.quantity != null
+              ? () => _consume(item, room)
+              : null,
+        );
+      },
     );
   }
 }

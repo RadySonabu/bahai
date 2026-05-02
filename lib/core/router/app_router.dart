@@ -12,6 +12,9 @@ import '../../screens/item_detail/item_detail_screen.dart';
 import '../../screens/settings/settings_screen.dart';
 import '../../screens/household/household_screen.dart';
 import '../../screens/onboarding/onboarding_screen.dart';
+import '../../screens/sync/conflict_resolution_screen.dart';
+import '../../screens/sync/discovery_diagnostics_screen.dart';
+import '../../screens/sync/join_household_screen.dart';
 import '../../screens/utilities/utilities_screen.dart';
 import '../../screens/shopping_list/shopping_list_screen.dart';
 import '../../screens/lending/lending_screen.dart';
@@ -19,6 +22,15 @@ import '../../screens/lending/lending_detail_screen.dart';
 import '../../screens/moving/moving_screen.dart';
 import '../../screens/tasks/tasks_screen.dart';
 import '../../screens/dashboard/dashboard_screen.dart';
+import '../../screens/chores/chore_board_screen.dart';
+import '../../screens/chores/add_chore_screen.dart';
+import '../../screens/chores/chore_detail_screen.dart';
+import '../../screens/chores/leaderboard_screen.dart';
+import '../../screens/safety/home_safety_screen.dart';
+import '../../screens/safety/safety_item_detail_screen.dart';
+import '../../screens/emergency/emergency_info_screen.dart';
+import '../../screens/emergency/edit_household_emergency_screen.dart';
+import '../../screens/emergency/edit_member_profile_screen.dart';
 
 final appRouter = GoRouter(
   initialLocation: '/',
@@ -65,10 +77,10 @@ final appRouter = GoRouter(
             routes: [
               GoRoute(
                   path: 'shopping',
-                  builder: (_, __) => const ShoppingListScreen()),
+                  builder: (ctx, st) => const ShoppingListScreen()),
               GoRoute(
                 path: 'lending',
-                builder: (_, __) => const LendingScreen(),
+                builder: (ctx, st) => const LendingScreen(),
                 routes: [
                   GoRoute(
                     path: ':lendingId',
@@ -80,10 +92,38 @@ final appRouter = GoRouter(
               ),
               GoRoute(
                   path: 'moving',
-                  builder: (_, __) => const MovingScreen()),
+                  builder: (ctx, st) => const MovingScreen()),
               GoRoute(
                   path: 'tasks',
-                  builder: (_, __) => const TasksScreen()),
+                  builder: (ctx, st) => const TasksScreen()),
+              GoRoute(
+                path: 'chores',
+                builder: (ctx, st) => const ChoreBoardScreen(),
+                routes: [
+                  GoRoute(
+                      path: 'add',
+                      builder: (ctx, st) => const AddChoreScreen()),
+                  GoRoute(
+                    path: ':choreId',
+                    builder: (ctx, st) => ChoreDetailScreen(
+                        choreId: st.pathParameters['choreId']!),
+                  ),
+                  GoRoute(
+                      path: 'leaderboard',
+                      builder: (ctx, st) => const LeaderboardScreen()),
+                ],
+              ),
+              GoRoute(
+                path: 'safety',
+                builder: (ctx, st) => const HomeSafetyScreen(),
+                routes: [
+                  GoRoute(
+                    path: ':safetyItemId',
+                    builder: (ctx, st) => SafetyItemDetailScreen(
+                        itemId: st.pathParameters['safetyItemId']!),
+                  ),
+                ],
+              ),
             ],
           ),
         ]),
@@ -133,6 +173,31 @@ final appRouter = GoRouter(
     GoRoute(
       path: '/household',
       builder: (context, state) => const HouseholdScreen(),
+    ),
+    GoRoute(
+      path: '/emergency',
+      builder: (context, state) => const EmergencyInfoScreen(),
+    ),
+    GoRoute(
+      path: '/emergency/edit-household',
+      builder: (context, state) => const EditHouseholdEmergencyScreen(),
+    ),
+    GoRoute(
+      path: '/emergency/edit-member/:userId',
+      builder: (context, state) => EditMemberProfileScreen(
+          userId: state.pathParameters['userId']!),
+    ),
+    GoRoute(
+      path: '/sync/conflicts',
+      builder: (context, state) => const ConflictResolutionScreen(),
+    ),
+    GoRoute(
+      path: '/sync/join',
+      builder: (context, state) => const JoinHouseholdScreen(),
+    ),
+    GoRoute(
+      path: '/sync/diagnostics',
+      builder: (context, state) => const DiscoveryDiagnosticsScreen(),
     ),
   ],
 );

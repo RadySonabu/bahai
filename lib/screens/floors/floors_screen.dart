@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/floor.dart';
+import '../../data/models/room.dart';
 import '../../providers/floor_provider.dart';
 import '../../providers/room_provider.dart';
 import '../../providers/item_provider.dart';
@@ -11,13 +12,36 @@ import '../../providers/altitude_provider.dart';
 import '../../shared/widgets/room_card_widget.dart';
 import '../../shared/widgets/moving_mode_banner.dart';
 
-class FloorsScreen extends ConsumerWidget {
+// ConsumerStatefulWidget so we can use ref.listen for auto-selection.
+// Using addPostFrameCallback inside ConsumerWidget.build is an anti-pattern:
+// it fires on every rebuild cycle and schedules cascading state mutations
+// during add-room flows, which contributes to _dependents.isEmpty assertions.
+class FloorsScreen extends ConsumerStatefulWidget {
   const FloorsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<FloorsScreen> createState() => _FloorsScreenState();
+}
+
+class _FloorsScreenState extends ConsumerState<FloorsScreen> {
+  @override
+  Widget build(BuildContext context) {
     final floorsAsync = ref.watch(floorsProvider);
     final floors = floorsAsync.valueOrNull ?? [];
+
+    // Auto-select first floor whenever the selection becomes null while floors
+    // exist (e.g. on first load, or after deleting the selected floor).
+    // ref.listen is designed to be called in build for exactly this purpose —
+    // it fires the callback AFTER the current build, not during.
+    ref.listen<AsyncValue<List<Floor>>>(floorsProvider, (_, next) {
+      final list = next.valueOrNull ?? [];
+      if (list.isEmpty) return;
+      final selectedId = ref.read(selectedFloorIdProvider);
+      if (selectedId == null) {
+        ref.read(selectedFloorIdProvider.notifier).state = list.first.id;
+      }
+    });
+
     // select on id only — the elevator panel rebuilds only when the detected
     // floor actually changes, not on every barometer tick.
     final detectedFloorId = ref.watch(
@@ -25,13 +49,7 @@ class FloorsScreen extends ConsumerWidget {
     );
     final detectedFloor = floors.where((f) => f.id == detectedFloorId).firstOrNull;
 
-    // Auto-select first floor if none selected
     final selectedId = ref.watch(selectedFloorIdProvider);
-    if (selectedId == null && floors.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        ref.read(selectedFloorIdProvider.notifier).state = floors.first.id;
-      });
-    }
 
     final activeFloor = floors.isEmpty
         ? null
@@ -73,11 +91,11 @@ class FloorsScreen extends ConsumerWidget {
                         onSelect: (id) =>
                             ref.read(selectedFloorIdProvider.notifier).state =
                                 id,
-                        onAdd: () => _showAddFloorDialog(context, ref),
+                        onAdd: () => _showAddFloorDialog(context),
                         onEdit: (floor) =>
-                            _showEditFloorDialog(context, ref, floor),
+                            _showEditFloorDialog(context, floor),
                         onDelete: (floor) =>
-                            _confirmDeleteFloor(context, ref, floor, floors.length),
+                            _confirmDeleteFloor(context, floor, floors.length),
                       ),
                       // ── Room Grid ────────────────────────────────
                       Expanded(
@@ -94,8 +112,7 @@ class FloorsScreen extends ConsumerWidget {
           ? null
           : FloatingActionButton(
               heroTag: 'floors_fab',
-              onPressed: () =>
-                  _showAddRoomDialog(context, ref, activeFloor.id),
+              onPressed: () => _showAddRoomDialog(context, activeFloor.id),
               child: const Icon(Icons.add),
             ),
     );
@@ -129,7 +146,7 @@ class FloorsScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _showAddFloorDialog(BuildContext context, WidgetRef ref) async {
+  Future<void> _showAddFloorDialog(BuildContext context) async {
     final ctrl = TextEditingController();
     await showDialog(
       context: context,
@@ -142,8 +159,7 @@ class FloorsScreen extends ConsumerWidget {
     ctrl.dispose();
   }
 
-  Future<void> _showEditFloorDialog(
-    BuildContext context, WidgetRef ref, Floor floor) async {
+  Future<void> _showEditFloorDialog(BuildContext context, Floor floor) async {
     final ctrl = TextEditingController(text: floor.name);
     await showDialog(
       context: context,
@@ -157,8 +173,7 @@ class FloorsScreen extends ConsumerWidget {
     ctrl.dispose();
   }
 
-  Future<void> _showAddRoomDialog(
-    BuildContext context, WidgetRef ref, String floorId) async {
+  Future<void> _showAddRoomDialog(BuildContext context, String floorId) async {
     final ctrl = TextEditingController();
     await showDialog(
       context: context,
@@ -171,8 +186,7 @@ class FloorsScreen extends ConsumerWidget {
     ctrl.dispose();
   }
 
-  void _confirmDeleteFloor(
-    BuildContext context, WidgetRef ref, Floor floor, int total) {
+  void _confirmDeleteFloor(BuildContext context, Floor floor, int total) {
     if (total <= 1) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('You must have at least one floor.')),
@@ -195,7 +209,7 @@ class FloorsScreen extends ConsumerWidget {
             style: TextButton.styleFrom(foregroundColor: Colors.red),
             onPressed: () {
               dialogContext.pop(); // dismiss FIRST
-              _deleteFloor(ref, floor); // then async work
+              _deleteFloor(floor); // then async work
             },
             child: const Text('Delete'),
           ),
@@ -204,7 +218,7 @@ class FloorsScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _deleteFloor(WidgetRef ref, Floor floor) async {
+  Future<void> _deleteFloor(Floor floor) async {
     await ref.read(roomsProvider.notifier).deleteByFloor(floor.id);
     await ref.read(floorsProvider.notifier).delete(floor.id);
     ref.read(selectedFloorIdProvider.notifier).state = null;
@@ -503,7 +517,7 @@ class _RoomGrid extends ConsumerWidget {
           itemBuilder: (_, i) {
             final room = rooms[i];
             final count = allItems.where((it) => it.roomId == room.id).length;
-            return _RoomCardWithMenu(room: room, itemCount: count, ref: ref);
+            return _RoomCardWithMenu(room: room, itemCount: count);
           },
         );
       },
@@ -511,26 +525,27 @@ class _RoomGrid extends ConsumerWidget {
   }
 }
 
-class _RoomCardWithMenu extends StatelessWidget {
-  final dynamic room;
+// ConsumerWidget so ref is always fresh — storing WidgetRef as a field in a
+// StatelessWidget is an anti-pattern that can surface stale-ref bugs when the
+// widget tree rebuilds but the stored ref does not update.
+class _RoomCardWithMenu extends ConsumerWidget {
+  final Room room;
   final int itemCount;
-  final WidgetRef ref;
 
   const _RoomCardWithMenu({
     required this.room,
     required this.itemCount,
-    required this.ref,
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return GestureDetector(
-      onLongPress: () => _showOptions(context),
+      onLongPress: () => _showOptions(context, ref),
       child: RoomCardWidget(room: room, itemCount: itemCount),
     );
   }
 
-  void _showOptions(BuildContext context) {
+  void _showOptions(BuildContext context, WidgetRef ref) {
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -554,7 +569,7 @@ class _RoomCardWithMenu extends StatelessWidget {
               title: Text('Rename "${room.name}"'),
               onTap: () {
                 sheetContext.pop();
-                _showEditDialog(context);
+                _showEditDialog(context, ref);
               },
             ),
             ListTile(
@@ -562,7 +577,7 @@ class _RoomCardWithMenu extends StatelessWidget {
               title: const Text('Delete Room', style: TextStyle(color: Colors.red)),
               onTap: () {
                 sheetContext.pop();
-                _confirmDelete(context);
+                _confirmDelete(context, ref);
               },
             ),
             const SizedBox(height: 8),
@@ -572,7 +587,7 @@ class _RoomCardWithMenu extends StatelessWidget {
     );
   }
 
-  Future<void> _showEditDialog(BuildContext context) async {
+  Future<void> _showEditDialog(BuildContext context, WidgetRef ref) async {
     final ctrl = TextEditingController(text: room.name);
     await showDialog(
       context: context,
@@ -588,7 +603,7 @@ class _RoomCardWithMenu extends StatelessWidget {
     ctrl.dispose();
   }
 
-  void _confirmDelete(BuildContext context) {
+  void _confirmDelete(BuildContext context, WidgetRef ref) {
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(

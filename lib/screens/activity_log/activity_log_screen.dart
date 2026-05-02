@@ -241,6 +241,35 @@ class _LogTile extends StatelessWidget {
         return '$name ended moving session: $entity';
       case ActivityAction.itemPacked:
         return '$name packed $entity';
+      case ActivityAction.consumed:
+        final amount = log.metadata['amount'];
+        return '$name used ${amount != null ? '$amount of ' : ''}$entity';
+      case ActivityAction.locationReported:
+        final room = log.metadata['room'];
+        return room != null
+            ? '$name reported $entity in $room'
+            : '$name reported location of $entity';
+      case ActivityAction.choreCompleted:
+        final pts = log.metadata['points'];
+        return pts != null
+            ? '$name completed $entity (+$pts pts)'
+            : '$name completed $entity';
+      case ActivityAction.choreReassigned:
+        final to = log.metadata['assigneeName'];
+        return to != null
+            ? '$name reassigned $entity to $to'
+            : '$name reassigned $entity';
+      case ActivityAction.choreCreated:
+        return '$name created chore: $entity';
+      case ActivityAction.safetyItemChecked:
+        return '$name checked $entity';
+      case ActivityAction.safetyItemStatusChanged:
+        final status = log.metadata['status'];
+        return status != null
+            ? '$name marked $entity as $status'
+            : '$name updated status of $entity';
+      case ActivityAction.emergencyInfoUpdated:
+        return '$name updated emergency info';
     }
   }
 
@@ -275,6 +304,12 @@ class _LogTile extends StatelessWidget {
         icon = Icons.handshake_outlined;
       case EntityType.movingSession:
         icon = Icons.move_to_inbox_outlined;
+      case EntityType.chore:
+        icon = Icons.cleaning_services_outlined;
+      case EntityType.safetyItem:
+        icon = Icons.shield_outlined;
+      case EntityType.emergencyInfo:
+        icon = Icons.sos;
     }
     return Icon(icon, size: 16, color: AppTheme.textSecondary);
   }

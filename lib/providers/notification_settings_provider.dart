@@ -18,6 +18,19 @@ class NotificationSettingsNotifier
             _box.get(AppConstants.notifyWarranty, defaultValue: true) as bool,
         'notifyLending':
             _box.get(AppConstants.notifyLending, defaultValue: true) as bool,
+        'notifyStockAlerts':
+            _box.get(AppConstants.notifyStockAlertsKey, defaultValue: true)
+                as bool,
+        'notifyChores':
+            _box.get(AppConstants.notifyChoresKey, defaultValue: true) as bool,
+        'notifySafety':
+            _box.get(AppConstants.notifySafetyKey, defaultValue: true) as bool,
+        'notifyUtilities':
+            _box.get(AppConstants.notifyUtilitiesKey, defaultValue: true)
+                as bool,
+        'notifyUsageSpike':
+            _box.get(AppConstants.notifyUsageSpikeKey, defaultValue: true)
+                as bool,
       };
 
   Future<void> setNotifyExpiry(bool v) async {
@@ -38,6 +51,31 @@ class NotificationSettingsNotifier
   Future<void> setNotifyLending(bool v) async {
     await _box.put(AppConstants.notifyLending, v);
     state = {...state, 'notifyLending': v};
+  }
+
+  Future<void> setNotifyStockAlerts(bool v) async {
+    await _box.put(AppConstants.notifyStockAlertsKey, v);
+    state = {...state, 'notifyStockAlerts': v};
+  }
+
+  Future<void> setNotifyChores(bool v) async {
+    await _box.put(AppConstants.notifyChoresKey, v);
+    state = {...state, 'notifyChores': v};
+  }
+
+  Future<void> setNotifySafety(bool v) async {
+    await _box.put(AppConstants.notifySafetyKey, v);
+    state = {...state, 'notifySafety': v};
+  }
+
+  Future<void> setNotifyUtilities(bool v) async {
+    await _box.put(AppConstants.notifyUtilitiesKey, v);
+    state = {...state, 'notifyUtilities': v};
+  }
+
+  Future<void> setNotifyUsageSpike(bool v) async {
+    await _box.put(AppConstants.notifyUsageSpikeKey, v);
+    state = {...state, 'notifyUsageSpike': v};
   }
 }
 

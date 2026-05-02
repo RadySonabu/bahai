@@ -6,29 +6,40 @@ import '../services/home_screen_service.dart';
 
 // ── Quick Actions ──────────────────────────────────────────────────────────
 
+// useItem is included but disabled by default — user opts in via Settings
 const _defaultActions = [
   QuickActionType.addItem,
   QuickActionType.shoppingList,
   QuickActionType.lendItem,
   QuickActionType.startPacking,
+  QuickActionType.useItem,
 ];
 
 const _qaKey = 'home_quick_actions_config';
 
+/// useItem is disabled by default; everything else is enabled.
+QuickActionItem _defaultItem(QuickActionType t) =>
+    QuickActionItem(type: t, enabled: t != QuickActionType.useItem);
+
 List<QuickActionItem> _loadActions(Box box) {
   final raw = box.get(_qaKey) as String?;
   if (raw == null) {
-    return _defaultActions
-        .map((t) => QuickActionItem(type: t, enabled: true))
-        .toList();
+    return _defaultActions.map(_defaultItem).toList();
   }
   try {
     final list = (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
-    return list.map(QuickActionItem.fromJson).toList();
+    final saved = list.map(QuickActionItem.fromJson).toList();
+    // Add any new action types not present in the saved list (e.g. useItem
+    // added after initial install) so they appear in Settings.
+    final savedTypes = saved.map((a) => a.type).toSet();
+    for (final t in QuickActionType.values) {
+      if (!savedTypes.contains(t)) {
+        saved.add(_defaultItem(t));
+      }
+    }
+    return saved;
   } catch (_) {
-    return _defaultActions
-        .map((t) => QuickActionItem(type: t, enabled: true))
-        .toList();
+    return _defaultActions.map(_defaultItem).toList();
   }
 }
 

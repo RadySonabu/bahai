@@ -7,6 +7,9 @@ import '../../core/theme/app_theme.dart';
 import '../../core/constants/room_tag_dictionary.dart';
 import '../../data/models/item.dart';
 import '../../data/models/activity_log.dart';
+import 'package:uuid/uuid.dart';
+import '../../data/models/location_history_entry.dart';
+import '../../data/repositories/location_history_repository.dart';
 import '../../providers/floor_provider.dart';
 import '../../providers/room_provider.dart';
 import '../../providers/item_provider.dart';
@@ -559,6 +562,7 @@ class _AddEditItemScreenState extends ConsumerState<AddEditItemScreen> {
       final roomName = selectedRoom2 != null ? selectedRoom2.name.toString() : '';
 
       if (_isEditing && _existingItem != null) {
+        final roomChanged = _existingItem!.roomId != _selectedRoomId;
         _existingItem!
           ..name = _nameCtrl.text.trim()
           ..roomId = _selectedRoomId!
@@ -580,6 +584,14 @@ class _AddEditItemScreenState extends ConsumerState<AddEditItemScreen> {
           entityId: _existingItem!.id,
           entityName: _existingItem!.name,
         );
+        // Auto-track location when room is changed
+        if (roomChanged) {
+          await _logLocation(
+            itemId: _existingItem!.id,
+            source: LocationSource.autoEdit,
+            rooms: allRooms,
+          );
+        }
         // Schedule notifications
         if (_expiryDate != null) {
           await NotificationService().scheduleExpiry(
@@ -628,6 +640,12 @@ class _AddEditItemScreenState extends ConsumerState<AddEditItemScreen> {
             entityId: newItem.id,
             entityName: newItem.name,
           );
+          // Record creation location
+          await _logLocation(
+            itemId: newItem.id,
+            source: LocationSource.creation,
+            rooms: allRooms,
+          );
           // Schedule notifications
           if (_expiryDate != null) {
             await NotificationService().scheduleExpiry(
@@ -650,6 +668,40 @@ class _AddEditItemScreenState extends ConsumerState<AddEditItemScreen> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// Records a [LocationHistoryEntry] for the currently selected room.
+  Future<void> _logLocation({
+    required String itemId,
+    required LocationSource source,
+    required List rooms,
+  }) async {
+    if (_selectedRoomId == null) return;
+    try {
+      final allFloors = ref.read(floorsProvider).valueOrNull ?? [];
+      final room = rooms.firstWhere(
+        (r) => r.id == _selectedRoomId,
+        orElse: () => null,
+      );
+      if (room == null) return;
+      final floor = allFloors
+          .where((f) => f.id == room.floorId as String)
+          .firstOrNull;
+      final currentUser = ref.read(activeUserProvider);
+      final entry = LocationHistoryEntry(
+        id: const Uuid().v4(),
+        itemId: itemId,
+        floorId: floor?.id ?? '',
+        floorName: floor?.name ?? '',
+        roomId: room.id as String,
+        roomName: room.name as String,
+        movedByUserId: currentUser?.id,
+        movedByUserName: currentUser?.name,
+        source: source,
+        timestamp: DateTime.now(),
+      );
+      await LocationHistoryRepository().save(entry);
+    } catch (_) {}
   }
 }
 
